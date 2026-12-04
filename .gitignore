@@ -1,31 +1,31 @@
 # Gradle & Fabric Loom
-.gradle/
-build/
-out/
-bin/
+/.gradle/
+/build/
+/out/
+/bin/
 
 # Local run & logs
-run/
-logs/
-config/
-crash-reports/
+/run/
+/logs/
+/config/
+/crash-reports/
 
 # IDE & OS
-.idea/
+/.idea/
 *.iml
 *.ipr
 *.iws
-.vscode/
-.settings/
-.classpath
-.project
+/.vscode/
+/.settings/
+/.classpath
+/.project
 .DS_Store
 Thumbs.db
 
 # Local scratch & external reference files
-.github/modernize/
-xaerominimap-*.jar
-xaeroworldmap-*.jar
-guigraphics.txt
-checkbox_row.png
-popup_reference.png
+/.github/modernize/
+/xaerominimap-*.jar
+/xaeroworldmap-*.jar
+/guigraphics.txt
+/checkbox_row.png
+/popup_reference.png
