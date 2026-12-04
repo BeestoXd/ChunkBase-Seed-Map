@@ -1,4 +1,4 @@
-# SeedBase Mod (Fabric) — Minecraft 26.3
+# ChunkBase Seed Map
 
 An in-game interactive seed map and seed cracking mod for **Fabric** on Minecraft **26.3**. Directly inspired by ChunkBase, SeedBase allows players to view a complete interactive map in-game with biomes, slime chunks, player position, all 34 structure locations, and an **embedded In-Game Seed Cracking Engine** to discover multiplayer world seeds without OP permissions.
 
