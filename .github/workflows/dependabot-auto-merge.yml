@@ -1,0 +1,52 @@
+name: Dependabot Auto-Merge
+
+on:
+  workflow_run:
+    workflows:
+      - "Pull Request Verification"
+    types:
+      - completed
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  auto-merge-fabric:
+    name: Merge Verified Fabric Dependency PR
+    runs-on: ubuntu-latest
+    if: >
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success'
+    steps:
+      - name: Approve and Squash-Merge Verified Dependabot PR
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const prs = context.payload.workflow_run.pull_requests || [];
+            for (const prInfo of prs) {
+              const { data: pr } = await github.rest.pulls.get({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                pull_number: prInfo.number,
+              });
+              if (!pr.user || pr.user.login !== 'dependabot[bot]' || pr.state !== 'open') {
+                continue;
+              }
+              const title = (pr.title || '').toLowerCase();
+              if (!title.includes('fabric-api') && !title.includes('fabric-loader')) {
+                continue;
+              }
+              await github.rest.pulls.createReview({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                pull_number: pr.number,
+                event: 'APPROVE',
+              });
+              await github.rest.pulls.merge({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                pull_number: pr.number,
+                merge_method: 'squash',
+              });
+            }

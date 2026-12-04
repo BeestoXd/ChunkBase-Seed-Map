@@ -1,0 +1,1690 @@
+package net.seedbase.gui;
+
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.network.chat.Component;
+import net.seedbase.config.CompletedManager;
+import net.seedbase.core.SeedManager;
+import net.seedbase.core.SlimeChunkCalculator;
+import net.seedbase.core.StructureCalculator;
+import net.seedbase.core.StructureCalculator.StructureLocation;
+import net.seedbase.core.StructureType;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.EnumMap;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+public class SeedMapScreen extends Screen {
+    private double centerX = 0;
+    private double centerZ = 0;
+    private double zoom = net.seedbase.config.SeedConfigManager.DEFAULT_MAP_ZOOM;
+
+    private boolean dragging = false;
+    private double dragStartX = 0;
+    private double dragStartZ = 0;
+
+    private StructureLocation selectedStructure = null;
+    private int selectedTargetY = 64;
+
+    private StructureType.Dimension currentDimension = StructureType.Dimension.OVERWORLD;
+    private boolean showSlimeChunks = true;
+
+    private final EnumSet<StructureType> enabledStructures = EnumSet.noneOf(StructureType.class);
+    private Button featuresButton;
+    private Button untrackButton;
+    private Button scannedSeedsButton;
+
+    private boolean filterDrawerOpen = false;
+    private int drawerScrollY = 0;
+
+    private EditBox seedInputField;
+    private boolean editingSeed = false;
+    private boolean initialized = false;
+    private boolean skipNextContextSync = false;
+    private String statusNotification = "";
+    private long notificationExpireTime = 0;
+
+    private record StructureQuery(
+            long seed,
+            StructureType.Dimension dim,
+            int minCX,
+            int minCZ,
+            int maxCX,
+            int maxCZ,
+            List<StructureType> features,
+            boolean includeDungeonGapples
+    ) {}
+
+    private record ViewportSnapshot(
+            long seed,
+            StructureType.Dimension dimension,
+            int featuresHash,
+            boolean includeDungeonGapples,
+            int minChunkX,
+            int minChunkZ,
+            int maxChunkX,
+            int maxChunkZ,
+            List<StructureLocation> structures
+    ) {}
+
+    private static final Map<StructureType.Dimension, ViewportSnapshot> SESSION_VIEWPORTS =
+            Collections.synchronizedMap(new EnumMap<>(StructureType.Dimension.class));
+    private static volatile long sessionCachedSeed = Long.MIN_VALUE;
+    private static volatile SeedMapScreen activeScreenInstance = null;
+
+    private volatile List<StructureLocation> cachedStructures = Collections.emptyList();
+    private long lastComputedSeed = Long.MIN_VALUE;
+    private StructureType.Dimension lastComputedDimension = null;
+    private int lastComputedFeaturesHash = 0;
+    private boolean lastComputedIncludeDungeonGapples = false;
+    private int lastComputedMinChunkX = Integer.MAX_VALUE;
+    private int lastComputedMaxChunkX = Integer.MIN_VALUE;
+    private int lastComputedMinChunkZ = Integer.MAX_VALUE;
+    private int lastComputedMaxChunkZ = Integer.MIN_VALUE;
+
+    private static final double MIN_ZOOM = net.seedbase.config.SeedConfigManager.MIN_MAP_ZOOM;
+    private static final double MAX_ZOOM = net.seedbase.config.SeedConfigManager.MAX_MAP_ZOOM;
+    private static final long MICRO_FEATURE_MAX_CHUNKS = 2_500L;
+    private static final long DENSE_FEATURE_MAX_CHUNKS = 40_000L;
+    private static final long REGIONAL_FEATURE_MAX_CHUNKS = 786_432L;
+    private static final long SCAN_BANNER_DELAY_MS = 80L;
+    private static final int[] SCALE_BAR_STEPS = {10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000};
+
+    private static final AtomicBoolean STRUCTURE_UPDATE_PENDING = new AtomicBoolean(false);
+    private static final AtomicBoolean WIDE_UPDATE_PENDING = new AtomicBoolean(false);
+    private static final java.util.concurrent.atomic.AtomicInteger ACTIVE_WORKER_COUNT = new java.util.concurrent.atomic.AtomicInteger(0);
+    private static volatile boolean structureComputing = false;
+    private static volatile long structureComputeStartMs = 0L;
+    private volatile boolean zoomHintClickable = false;
+    private int zoomBtnX, zoomBtnY, zoomBtnW, zoomBtnH;
+    private long pendingZoomTargetLimit = MICRO_FEATURE_MAX_CHUNKS;
+
+    private static final ExecutorService STRUCTURE_WORKER = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "SeedBase-StructureWorker");
+        t.setDaemon(true);
+        return t;
+    });
+    private static final ExecutorService WIDE_STRUCTURE_WORKER = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "SeedBase-WideStructureWorker");
+        t.setDaemon(true);
+        return t;
+    });
+    private static volatile StructureQuery targetStructureQuery = null;
+
+    private static final int DRAWER_WIDTH = 340;
+
+    public SeedMapScreen() {
+        super(Component.translatable("seedbase.title"));
+    }
+
+    @Override
+    protected void init() {
+        activeScreenInstance = this;
+        Minecraft client = Minecraft.getInstance();
+        if (!initialized) {
+            initialized = true;
+            this.zoom = net.seedbase.config.SeedConfigManager.getMapZoom();
+            if (client.player != null) {
+                this.centerX = client.player.getX();
+                this.centerZ = client.player.getZ();
+                this.currentDimension = switch (client.player.level().dimension().identifier().getPath()) {
+                    case "the_nether" -> StructureType.Dimension.NETHER;
+                    case "the_end" -> StructureType.Dimension.END;
+                    default -> StructureType.Dimension.OVERWORLD;
+                };
+            }
+            enabledStructures.clear();
+            enabledStructures.addAll(net.seedbase.config.SeedConfigManager.getEnabledStructures());
+            showSlimeChunks = enabledStructures.contains(StructureType.SLIME_CHUNK);
+        }
+
+        if (skipNextContextSync) {
+            skipNextContextSync = false;
+        } else {
+            SeedManager.getInstance().updateWorldContext(client);
+        }
+
+        int topY = 8;
+        int btnHeight = 20;
+
+        featuresButton = Button.builder(Component.literal("Features (" + enabledStructures.size() + ")"), btn -> {
+            this.filterDrawerOpen = !this.filterDrawerOpen;
+        }).bounds(10, topY, 100, btnHeight).build();
+        addRenderableWidget(featuresButton);
+
+        untrackButton = Button.builder(Component.literal("Untrack"), btn -> {
+            net.seedbase.waypoint.WaypointManager.getInstance().clearWaypoint();
+            showNotification("Waypoint cleared");
+        }).bounds(10, 44, 100, btnHeight).build();
+        boolean hasTracked = net.seedbase.waypoint.WaypointManager.getInstance().getActiveWaypoint() != null;
+        untrackButton.visible = hasTracked && !filterDrawerOpen;
+        untrackButton.active = untrackButton.visible;
+        addRenderableWidget(untrackButton);
+
+        scannedSeedsButton = Button.builder(Component.literal("Scanned Seeds"), btn -> {
+            Minecraft.getInstance().setScreenAndShow(new ScannedSeedsScreen(this));
+        }).bounds(width - 108, 44, 98, btnHeight).build();
+        boolean showScannedSeeds = !(filterDrawerOpen && width < DRAWER_WIDTH + 116);
+        scannedSeedsButton.visible = showScannedSeeds;
+        scannedSeedsButton.active = showScannedSeeds;
+        addRenderableWidget(scannedSeedsButton);
+
+        addRenderableWidget(Button.builder(Component.literal("Overworld"), btn -> {
+            switchDimension(StructureType.Dimension.OVERWORLD);
+        }).bounds(115, topY, 70, btnHeight).build());
+
+        addRenderableWidget(Button.builder(Component.literal("Nether"), btn -> {
+            switchDimension(StructureType.Dimension.NETHER);
+        }).bounds(190, topY, 55, btnHeight).build());
+
+        addRenderableWidget(Button.builder(Component.literal("End"), btn -> {
+            switchDimension(StructureType.Dimension.END);
+        }).bounds(250, topY, 45, btnHeight).build());
+
+        addRenderableWidget(Button.builder(Component.literal("Center Player"), btn -> {
+            centerOnPlayer();
+        }).bounds(300, topY, 85, btnHeight).build());
+
+        boolean isSingleplayer = (client.getSingleplayerServer() != null);
+        boolean hasActiveSeed = SeedManager.getInstance().hasActiveSeed();
+
+        int seedX = width - 335;
+        seedInputField = new EditBox(font, seedX, topY, 135, btnHeight, Component.literal("Seed"));
+        seedInputField.setMaxLength(32);
+        long currentSeed = SeedManager.getInstance().getActiveSeed();
+        seedInputField.setValue(currentSeed == 0L ? "" : String.valueOf(currentSeed));
+        seedInputField.setVisible(false);
+        addRenderableWidget(seedInputField);
+
+        // Get seed button (Singleplayer only: finds and applies seed automatically)
+        if (isSingleplayer) {
+            addRenderableWidget(Button.builder(Component.literal("Get seed"), btn -> {
+                int scanResult = SeedManager.getInstance().scanSingleplayerSeedWithResult(client);
+                if (scanResult >= 0) {
+                    long seed = SeedManager.getInstance().getActiveSeed();
+                    seedInputField.setValue(String.valueOf(seed));
+                    showNotification(scanResult > 0 ? "Seed applied: " + seed + " (Completed reset)" : "Seed applied: " + seed);
+                    skipNextContextSync = true;
+                    invalidateCache();
+                    rebuildWidgets();
+                } else {
+                    showNotification("Could not read singleplayer seed");
+                }
+            }).bounds(width - 195, topY, 65, btnHeight).build());
+        }
+
+        // Clear button (Shown when seed is active)
+        if (hasActiveSeed) {
+            addRenderableWidget(Button.builder(Component.literal("Clear"), btn -> {
+                SeedManager.getInstance().clearActiveSeed();
+                seedInputField.setValue("");
+                showNotification("Seed cleared");
+                skipNextContextSync = true;
+                invalidateCache();
+                rebuildWidgets();
+            }).bounds(width - 125, topY, 45, btnHeight).build());
+        }
+
+        // Set Seed button (Manual entry for Multiplayer & Singleplayer)
+        addRenderableWidget(Button.builder(Component.literal("Set Seed"), btn -> {
+            if (!editingSeed) {
+                editingSeed = true;
+                seedInputField.setVisible(true);
+                seedInputField.setFocused(true);
+                btn.setMessage(Component.literal("Save"));
+            } else {
+                editingSeed = false;
+                seedInputField.setVisible(false);
+                btn.setMessage(Component.literal("Set Seed"));
+                try {
+                    String text = seedInputField.getValue().trim();
+                    if (!text.isEmpty()) {
+                        long parsed;
+                        try {
+                            parsed = Long.parseLong(text);
+                        } catch (NumberFormatException e) {
+                            parsed = text.hashCode();
+                        }
+                        boolean resetCompleted = SeedManager.getInstance().switchActiveSeed(parsed, true);
+                        showNotification(resetCompleted ? "Seed saved: " + parsed + " (Completed reset)" : "Seed saved: " + parsed);
+                        skipNextContextSync = true;
+                        invalidateCache();
+                        rebuildWidgets();
+                    }
+                } catch (Exception ignored) {}
+            }
+        }).bounds(width - 75, topY, 65, btnHeight).build());
+    }
+
+    @Override
+    public void removed() {
+        super.removed();
+        if (activeScreenInstance == this) {
+            activeScreenInstance = null;
+        }
+        net.seedbase.config.SeedConfigManager.persistMapZoom(this.zoom);
+    }
+
+    @Override
+    public void onClose() {
+        super.onClose();
+    }
+
+    public static void clearSessionCache() {
+        sessionCachedSeed = Long.MIN_VALUE;
+        SESSION_VIEWPORTS.clear();
+        targetStructureQuery = null;
+    }
+
+    private void switchDimension(StructureType.Dimension targetDimension) {
+        if (this.currentDimension == targetDimension) {
+            return;
+        }
+        this.currentDimension = targetDimension;
+        this.selectedStructure = null;
+        this.lastComputedSeed = Long.MIN_VALUE;
+        long seed = SeedManager.getInstance().getActiveSeed();
+        ViewportSnapshot snap = getSessionViewport(seed, targetDimension);
+        this.cachedStructures = snap != null ? snap.structures() : Collections.emptyList();
+    }
+
+    private static ViewportSnapshot getSessionViewport(long seed, StructureType.Dimension dim) {
+        if (seed == 0L || dim == null) {
+            return null;
+        }
+        if (sessionCachedSeed != seed) {
+            SESSION_VIEWPORTS.clear();
+            sessionCachedSeed = seed;
+            return null;
+        }
+        ViewportSnapshot snap = SESSION_VIEWPORTS.get(dim);
+        return (snap != null && snap.seed() == seed) ? snap : null;
+    }
+
+    private void invalidateCache() {
+        selectedStructure = null;
+        clearSessionCache();
+        invalidateStructureCache();
+        net.seedbase.core.BiomeMapProvider.getInstance().invalidate();
+        net.seedbase.core.WorldTerrainProvider.getInstance().clearCache();
+        BiomeTileManager.getInstance().invalidate();
+    }
+
+    private void invalidateStructureCache() {
+        SESSION_VIEWPORTS.clear();
+        lastComputedSeed = Long.MIN_VALUE;
+        cachedStructures = Collections.emptyList();
+    }
+
+    void prepareForReturnFromSubScreen(boolean cacheModified, boolean activeSeedCacheDeleted) {
+        this.skipNextContextSync = true;
+        if (cacheModified) {
+            this.selectedStructure = null;
+            if (activeSeedCacheDeleted) {
+                clearSessionCache();
+                invalidateStructureCache();
+                showNotification("Active seed disk cache removed");
+            }
+        }
+    }
+
+    private void saveFeatures() {
+        net.seedbase.config.SeedConfigManager.saveEnabledStructures(enabledStructures);
+        if (featuresButton != null) {
+            featuresButton.setMessage(Component.literal("Features (" + enabledStructures.size() + ")"));
+        }
+    }
+
+    @Override
+    public void extractRenderState(GuiGraphicsExtractor context, int mouseX, int mouseY, float delta) {
+        context.fill(0, 0, width, height, 0xFF14171C);
+
+        long seed = SeedManager.getInstance().getActiveSeed();
+
+        renderBiomes(context, seed);
+
+        if (currentDimension == StructureType.Dimension.OVERWORLD && showSlimeChunks && seed != 0L) {
+            renderSlimeChunks(context, seed);
+        }
+
+        renderStructures(context, mouseX, mouseY, seed);
+        renderPlayerMarker(context, mouseX, mouseY);
+
+        renderOverlays(context, mouseX, mouseY);
+
+        if (untrackButton != null) {
+            boolean showUntrack = net.seedbase.waypoint.WaypointManager.getInstance().getActiveWaypoint() != null && !filterDrawerOpen;
+            untrackButton.visible = showUntrack;
+            untrackButton.active = showUntrack;
+        }
+        if (scannedSeedsButton != null) {
+            boolean showScanned = !(filterDrawerOpen && width < DRAWER_WIDTH + 116);
+            scannedSeedsButton.visible = showScanned;
+            scannedSeedsButton.active = showScanned;
+        }
+
+        super.extractRenderState(context, mouseX, mouseY, delta);
+
+        if (filterDrawerOpen) {
+            renderFilterDrawer(context, mouseX, mouseY);
+        }
+
+        renderStructurePopover(context, mouseX, mouseY, seed);
+
+        if ((!filterDrawerOpen || mouseX > DRAWER_WIDTH) && selectedStructure == null) {
+            renderStructureHoverTooltip(context, mouseX, mouseY);
+        }
+
+        renderScaleBar(context);
+        renderMapStatusBanner(context, mouseX, mouseY, seed);
+        renderNotification(context);
+    }
+
+    private void renderBiomes(GuiGraphicsExtractor context, long seed) {
+        if (seed == 0L || !enabledStructures.contains(StructureType.BIOME)) return;
+        BiomeTileManager.getInstance().renderRegion(
+                context, seed, currentDimension, 0, 0, width, height, centerX, centerZ, zoom
+        );
+    }
+
+    private void renderSlimeChunks(GuiGraphicsExtractor context, long seed) {
+        int halfW = width / 2;
+        int halfH = height / 2;
+
+        int minChunkX = (int) Math.floor((centerX - halfW / zoom) / 16.0);
+        int maxChunkX = (int) Math.ceil((centerX + halfW / zoom) / 16.0);
+        int minChunkZ = (int) Math.floor((centerZ - halfH / zoom) / 16.0);
+        int maxChunkZ = (int) Math.ceil((centerZ + halfH / zoom) / 16.0);
+
+        long chunkArea = (long) (maxChunkX - minChunkX + 1) * (maxChunkZ - minChunkZ + 1);
+        if (chunkArea > 32768L) {
+            return;
+        }
+
+        boolean showBorder = (16.0 * zoom) >= 6.0;
+        for (int cx = minChunkX; cx <= maxChunkX; cx++) {
+            for (int cz = minChunkZ; cz <= maxChunkZ; cz++) {
+                if (SlimeChunkCalculator.isSlimeChunk(seed, cx, cz)) {
+                    int screenX1 = (int) Math.round(halfW + (cx * 16 - centerX) * zoom);
+                    int screenZ1 = (int) Math.round(halfH + (cz * 16 - centerZ) * zoom);
+                    int screenX2 = (int) Math.round(halfW + ((cx + 1) * 16 - centerX) * zoom);
+                    int screenZ2 = (int) Math.round(halfH + ((cz + 1) * 16 - centerZ) * zoom);
+
+                    context.fill(screenX1, screenZ1, screenX2, screenZ2, 0x4800FF66);
+                    if (showBorder && screenX2 - screenX1 >= 3 && screenZ2 - screenZ1 >= 3) {
+                        context.fill(screenX1, screenZ1, screenX2, screenZ1 + 1, 0x992ECC71);
+                        context.fill(screenX1, screenZ2 - 1, screenX2, screenZ2, 0x992ECC71);
+                        context.fill(screenX1, screenZ1, screenX1 + 1, screenZ2, 0x992ECC71);
+                        context.fill(screenX2 - 1, screenZ1, screenX2, screenZ2, 0x992ECC71);
+                    }
+                }
+            }
+        }
+    }
+
+    private void renderStructures(GuiGraphicsExtractor context, int mouseX, int mouseY, long seed) {
+        if (seed == 0L) return;
+
+        int halfW = width / 2;
+        int halfH = height / 2;
+
+        int edgePad = (currentDimension == StructureType.Dimension.END) ? 10 : 2;
+        int minChunkX = (int) Math.floor((centerX - halfW / zoom) / 16.0) - edgePad;
+        int maxChunkX = (int) Math.ceil((centerX + halfW / zoom) / 16.0) + edgePad;
+        int minChunkZ = (int) Math.floor((centerZ - halfH / zoom) / 16.0) - edgePad;
+        int maxChunkZ = (int) Math.ceil((centerZ + halfH / zoom) / 16.0) + edgePad;
+
+        long chunkArea = (long) (maxChunkX - minChunkX + 1) * (maxChunkZ - minChunkZ + 1);
+        boolean includeDungeonGapples = chunkArea <= MICRO_FEATURE_MAX_CHUNKS;
+        List<StructureType> activeQueryFeatures = new ArrayList<>(enabledStructures.size());
+        for (StructureType t : enabledStructures) {
+            if (!isHiddenAtZoom(t, chunkArea)) {
+                activeQueryFeatures.add(t);
+            }
+        }
+        int effectiveHash = activeQueryFeatures.hashCode();
+
+        if (lastComputedSeed == Long.MIN_VALUE) {
+            ViewportSnapshot snap = getSessionViewport(seed, currentDimension);
+            if (snap != null) {
+                this.cachedStructures = snap.structures();
+                if (snap.featuresHash() == effectiveHash && snap.includeDungeonGapples() == includeDungeonGapples) {
+                    this.lastComputedSeed = snap.seed();
+                    this.lastComputedDimension = snap.dimension();
+                    this.lastComputedFeaturesHash = snap.featuresHash();
+                    this.lastComputedIncludeDungeonGapples = snap.includeDungeonGapples();
+                    this.lastComputedMinChunkX = snap.minChunkX();
+                    this.lastComputedMaxChunkX = snap.maxChunkX();
+                    this.lastComputedMinChunkZ = snap.minChunkZ();
+                    this.lastComputedMaxChunkZ = snap.maxChunkZ();
+                }
+            }
+        }
+
+        if (lastComputedSeed != seed || lastComputedDimension != currentDimension
+                || lastComputedFeaturesHash != effectiveHash
+                || lastComputedIncludeDungeonGapples != includeDungeonGapples
+                || minChunkX < lastComputedMinChunkX || maxChunkX > lastComputedMaxChunkX
+                || minChunkZ < lastComputedMinChunkZ || maxChunkZ > lastComputedMaxChunkZ) {
+            int queryPad = (chunkArea > REGIONAL_FEATURE_MAX_CHUNKS)
+                    ? Math.min(512, Math.max(80, (int) Math.ceil(64.0 / (16.0 * zoom))))
+                    : Math.min(80, Math.max(0, (int) Math.ceil(2.0 / zoom) - 2));
+            int queryMinX = minChunkX - queryPad;
+            int queryMaxX = maxChunkX + queryPad;
+            int queryMinZ = minChunkZ - queryPad;
+            int queryMaxZ = maxChunkZ + queryPad;
+            lastComputedSeed = seed;
+            lastComputedDimension = currentDimension;
+            lastComputedFeaturesHash = effectiveHash;
+            lastComputedIncludeDungeonGapples = includeDungeonGapples;
+            lastComputedMinChunkX = queryMinX;
+            lastComputedMaxChunkX = queryMaxX;
+            lastComputedMinChunkZ = queryMinZ;
+            lastComputedMaxChunkZ = queryMaxZ;
+            requestStructuresUpdate(seed, currentDimension, queryMinX, queryMinZ, queryMaxX, queryMaxZ, activeQueryFeatures, includeDungeonGapples);
+        }
+
+        boolean showCompleted = CompletedManager.getInstance().isShowCompleted();
+        long nowMs = System.currentTimeMillis();
+        for (StructureLocation loc : cachedStructures) {
+            if (!enabledStructures.contains(loc.type())) continue;
+            if (isHiddenAtZoom(loc.type(), chunkArea)) {
+                continue;
+            }
+
+            int screenX = (int) Math.round(halfW + (loc.blockX() - centerX) * zoom);
+            int screenY = (int) Math.round(halfH + (loc.blockZ() - centerZ) * zoom);
+            if (screenX < -10 || screenX > width + 10 || screenY < -10 || screenY > height + 10) {
+                continue;
+            }
+
+            boolean isComp = CompletedManager.getInstance().isCompleted(seed, currentDimension, loc.blockX(), loc.blockZ());
+            if (isComp && !showCompleted) continue;
+
+            boolean isSelected = selectedStructure != null && selectedStructure.blockX() == loc.blockX() && selectedStructure.blockZ() == loc.blockZ();
+            if (isSelected) {
+                int pulse = (int) (Math.sin(nowMs / 150.0) * 30 + 225);
+                int selColor = (pulse << 24) | 0x3B82F6;
+                context.fill(screenX - 11, screenY - 11, screenX + 11, screenY - 9, selColor);
+                context.fill(screenX - 11, screenY + 9, screenX + 11, screenY + 11, selColor);
+                context.fill(screenX - 11, screenY - 11, screenX - 9, screenY + 11, selColor);
+                context.fill(screenX + 9, screenY - 11, screenX + 11, screenY + 11, selColor);
+            }
+
+            boolean isWp = net.seedbase.waypoint.WaypointManager.getInstance().isWaypointAt(loc.blockX(), loc.blockZ());
+            if (isWp) {
+                int pulse = (int) (Math.sin(nowMs / 200.0) * 40 + 200);
+                int ringColor = (pulse << 24) | 0x00FF88;
+                context.fill(screenX - 11, screenY - 11, screenX + 11, screenY - 9, ringColor);
+                context.fill(screenX - 11, screenY + 9, screenX + 11, screenY + 11, ringColor);
+                context.fill(screenX - 11, screenY - 11, screenX - 9, screenY + 11, ringColor);
+                context.fill(screenX + 9, screenY - 11, screenX + 11, screenY + 11, ringColor);
+            }
+
+            boolean hovered = (!filterDrawerOpen || mouseX > DRAWER_WIDTH) &&
+                    Math.abs(mouseX - screenX) <= 8 && Math.abs(mouseY - screenY) <= 8;
+            StructureIconRenderer.renderIcon(context, loc.getIcon(), screenX - 8, screenY - 8, 16, 16, hovered, isComp);
+        }
+    }
+
+    private void renderPlayerMarker(GuiGraphicsExtractor context, int mouseX, int mouseY) {
+        Minecraft client = Minecraft.getInstance();
+        if (client.player == null) return;
+
+        StructureType.Dimension playerDim = switch (client.player.level().dimension().identifier().getPath()) {
+            case "the_nether" -> StructureType.Dimension.NETHER;
+            case "the_end" -> StructureType.Dimension.END;
+            default -> StructureType.Dimension.OVERWORLD;
+        };
+        if (playerDim != currentDimension) return;
+
+        int halfW = width / 2;
+        int halfH = height / 2;
+
+        int px = (int) Math.round(halfW + (client.player.getX() - centerX) * zoom);
+        int py = (int) Math.round(halfH + (client.player.getZ() - centerZ) * zoom);
+
+        if (px >= -20 && px <= width + 20 && py >= -20 && py <= height + 20) {
+            int headSize = 16;
+            int headX = px - headSize / 2;
+            int headY = py - headSize / 2;
+
+            // Stylish drop shadow and double border
+            context.fill(headX - 2, headY - 2, headX + headSize + 2, headY + headSize + 2, 0xCC000000);
+            context.fill(headX - 1, headY - 1, headX + headSize + 1, headY + headSize + 1, 0xFFFFFFFF);
+
+            // Render exact player skin head & hat layer
+            net.minecraft.client.gui.components.PlayerFaceExtractor.extractRenderState(
+                    context, client.player.getSkin(), headX, headY, headSize
+            );
+
+            // Direction triangle pointer pointing in player facing direction (yaw)
+            float playerYaw = client.player.getYRot();
+            DirectionPointerRenderer.renderPlayerDirectionTriangle(context, px, py, playerYaw, 9.5f, 19.5f, 4.5f);
+
+            // Player hover tooltip
+            if ((!filterDrawerOpen || mouseX > DRAWER_WIDTH) &&
+                    Math.abs(mouseX - px) <= 10 && Math.abs(mouseY - py) <= 10) {
+                float yaw = client.player.getYRot();
+                List<Component> tooltip = List.of(
+                        Component.literal("§b§l" + client.player.getName().getString() + " §7(You)"),
+                        Component.literal(String.format("§fCoords: §e%d, %d, %d",
+                                client.player.getBlockX(), client.player.getBlockY(), client.player.getBlockZ())),
+                        Component.literal(String.format("§7Facing: §a%s", getDirectionName(yaw)))
+                );
+                context.setComponentTooltipForNextFrame(font, tooltip, mouseX, mouseY);
+            }
+        }
+    }
+
+    private static String getDirectionName(float yaw) {
+        float normalized = (yaw % 360 + 360) % 360;
+        if (normalized >= 315 || normalized < 45) return "South (+Z)";
+        if (normalized >= 45 && normalized < 135) return "West (-X)";
+        if (normalized >= 135 && normalized < 225) return "North (-Z)";
+        return "East (+X)";
+    }
+
+    private void renderOverlays(GuiGraphicsExtractor context, int mouseX, int mouseY) {
+        context.fill(0, 0, width, 36, 0xDD181B20);
+        context.fill(0, 36, width, 37, 0x40FFFFFF);
+
+        int bottomY = height - 26;
+        context.fill(0, bottomY, width, height, 0xDD181B20);
+        context.fill(0, bottomY - 1, width, bottomY, 0x40FFFFFF);
+
+        long seed = SeedManager.getInstance().getActiveSeed();
+        Minecraft client = Minecraft.getInstance();
+        boolean isSp = (client.getSingleplayerServer() != null);
+        String seedDisplay = (seed == 0L)
+                ? (isSp ? "Seed: None (Click 'Get seed' or 'Set Seed')" : "Seed: None (Click 'Set Seed' to enter)")
+                : "Seed: " + seed;
+        int seedColor = (seed == 0L ? 0xFFAAAAAA : 0xFFE0E0E0);
+        context.text(font, Component.literal(seedDisplay), 395, 14, seedColor, true);
+
+        int halfW = width / 2;
+        int halfH = height / 2;
+        int cursorWorldX = (int) Math.round(centerX + (mouseX - halfW) / zoom);
+        int cursorWorldZ = (int) Math.round(centerZ + (mouseY - halfH) / zoom);
+
+        String biomeName = (seed != 0L && enabledStructures.contains(StructureType.BIOME))
+                ? net.seedbase.core.BiomeMapProvider.getInstance().getBiomeName(cursorWorldX, cursorWorldZ)
+                : null;
+
+        String slimeSuffix = (seed != 0L && currentDimension == StructureType.Dimension.OVERWORLD && showSlimeChunks
+                && SlimeChunkCalculator.isSlimeChunk(seed, cursorWorldX >> 4, cursorWorldZ >> 4))
+                ? "  |  §a[Slime Chunk]"
+                : "";
+
+        String zoomText = formatZoomLabel(zoom);
+        String coordText = (biomeName != null)
+                ? String.format("Cursor: X: %d, Z: %d  |  Biome: %s  |  Zoom: %s%s", cursorWorldX, cursorWorldZ, biomeName, zoomText, slimeSuffix)
+                : String.format("Cursor: X: %d, Z: %d  |  Zoom: %s%s", cursorWorldX, cursorWorldZ, zoomText, slimeSuffix);
+        context.text(font, Component.literal(coordText), 12, bottomY + 8, 0xFFFFFFFF, true);
+
+        if (client.player != null) {
+            String playerText = String.format("Player: X: %d, Y: %d, Z: %d",
+                    client.player.getBlockX(), client.player.getBlockY(), client.player.getBlockZ());
+            int pTextWidth = font.width(playerText);
+            context.text(font, Component.literal(playerText), width - pTextWidth - 12, bottomY + 8, 0xFF64B5F6, true);
+        }
+    }
+
+    private static String formatZoomLabel(double zoom) {
+        if (zoom >= 0.099) {
+            return String.format("%.1fx", zoom);
+        }
+        long blocksPerPx = Math.max(1L, Math.round(1.0 / zoom));
+        return "1px = " + blocksPerPx + "m";
+    }
+
+    private static long maxAllowedChunks(StructureType type) {
+        return switch (type) {
+            case BIOME, MANSION, STRONGHOLD, GOLDEN_APPLE -> Long.MAX_VALUE;
+            case SLIME_CHUNK -> 32_768L;
+            case DUNGEON, IRON_VEIN, COPPER_VEIN -> MICRO_FEATURE_MAX_CHUNKS;
+            case MINESHAFT, AMETHYST_GEODE, FOSSIL, NETHER_FOSSIL,
+                 CAVE, RAVINE, LAVA_POOL -> DENSE_FEATURE_MAX_CHUNKS;
+            default -> REGIONAL_FEATURE_MAX_CHUNKS;
+        };
+    }
+
+    private static boolean isHiddenAtZoom(StructureType type, long chunkArea) {
+        return chunkArea > maxAllowedChunks(type);
+    }
+
+    private long computeVisibleChunkArea() {
+        int halfW = width / 2;
+        int halfH = height / 2;
+        int edgePad = (currentDimension == StructureType.Dimension.END) ? 10 : 2;
+        int minChunkX = (int) Math.floor((centerX - halfW / zoom) / 16.0) - edgePad;
+        int maxChunkX = (int) Math.ceil((centerX + halfW / zoom) / 16.0) + edgePad;
+        int minChunkZ = (int) Math.floor((centerZ - halfH / zoom) / 16.0) - edgePad;
+        int maxChunkZ = (int) Math.ceil((centerZ + halfH / zoom) / 16.0) + edgePad;
+        return (long) (maxChunkX - minChunkX + 1) * (maxChunkZ - minChunkZ + 1);
+    }
+
+    private double computeTargetZoomForChunkLimit(long chunkLimit) {
+        int halfW = Math.max(1, width / 2);
+        int halfH = Math.max(1, height / 2);
+        double targetLimit = chunkLimit * 0.75;
+        double startZoom = (chunkLimit <= MICRO_FEATURE_MAX_CHUNKS) ? 0.8 : MIN_ZOOM;
+        for (double z = startZoom; z <= MAX_ZOOM; z += (z < 0.1 ? 0.01 : 0.05)) {
+            long cxSpan = (long) Math.ceil(halfW / (8.0 * z)) + 5;
+            long czSpan = (long) Math.ceil(halfH / (8.0 * z)) + 5;
+            if (cxSpan * czSpan <= targetLimit) {
+                return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z));
+            }
+        }
+        return MAX_ZOOM;
+    }
+
+    private void renderScaleBar(GuiGraphicsExtractor context) {
+        int chosenBlocks = SCALE_BAR_STEPS[0];
+        for (int candidate : SCALE_BAR_STEPS) {
+            int pxWidth = (int) Math.round(candidate * zoom);
+            if (pxWidth <= 115) {
+                chosenBlocks = candidate;
+            }
+        }
+        int barPx = Math.max(24, (int) Math.round(chosenBlocks * zoom));
+        String label = (chosenBlocks >= 1000) ? (chosenBlocks / 1000) + " km" : chosenBlocks + " m";
+
+        int rightX = width - 14;
+        int leftX = rightX - barPx;
+        if (filterDrawerOpen && leftX < DRAWER_WIDTH + 10) return;
+        int lineY = height - 35;
+
+        // Crisp 1px shadow + white ruler bar (ChunkBase style)
+        context.fill(leftX - 1, lineY - 4, leftX + 2, lineY + 2, 0xCC000000);
+        context.fill(rightX - 1, lineY - 4, rightX + 2, lineY + 2, 0xCC000000);
+        context.fill(leftX, lineY - 1, rightX + 1, lineY + 2, 0xCC000000);
+
+        context.fill(leftX, lineY - 4, leftX + 1, lineY + 1, 0xFFFFFFFF);
+        context.fill(rightX, lineY - 4, rightX + 1, lineY + 1, 0xFFFFFFFF);
+        context.fill(leftX, lineY, rightX + 1, lineY + 1, 0xFFFFFFFF);
+
+        int labelW = font.width(label);
+        int labelX = leftX + (barPx - labelW) / 2;
+        int labelY = lineY - 12;
+        context.fill(labelX - 3, labelY - 2, labelX + labelW + 3, labelY + 9, 0xAA14171C);
+        context.text(font, Component.literal(label), labelX, labelY, 0xFFFFFFFF, true);
+    }
+
+    private void renderMapStatusBanner(GuiGraphicsExtractor context, int mouseX, int mouseY, long seed) {
+        zoomHintClickable = false;
+        if (seed == 0L) return;
+
+        long chunkArea = computeVisibleChunkArea();
+        int hiddenCount = 0;
+        long smallestHiddenLimit = Long.MAX_VALUE;
+        String firstHiddenName = null;
+        String secondHiddenName = null;
+
+        for (StructureType t : enabledStructures) {
+            if (t.getDimension() != currentDimension || t == StructureType.BIOME) continue;
+            long limit = maxAllowedChunks(t);
+            if (chunkArea > limit) {
+                hiddenCount++;
+                smallestHiddenLimit = Math.min(smallestHiddenLimit, limit);
+                if (firstHiddenName == null) {
+                    firstHiddenName = t.getDisplayName();
+                } else if (secondHiddenName == null) {
+                    secondHiddenName = t.getDisplayName();
+                }
+            }
+        }
+
+        int minLeft = (!filterDrawerOpen && untrackButton != null && untrackButton.visible)
+                ? 118
+                : (filterDrawerOpen ? DRAWER_WIDTH + 8 : 8);
+        int maxRight = (scannedSeedsButton != null && scannedSeedsButton.visible)
+                ? scannedSeedsButton.getX() - 8
+                : width - 8;
+        int availableW = maxRight - minLeft;
+        if (availableW < 140) return;
+
+        boolean showScanBanner = structureComputing
+                && (System.currentTimeMillis() - structureComputeStartMs) >= SCAN_BANNER_DELAY_MS;
+        if (showScanBanner) {
+            String msg = "Scanning structures...";
+            int totalW = Math.min(availableW, font.width(msg) + 16);
+            int barX = minLeft + Math.max(0, (availableW - totalW) / 2);
+            int barY = 44;
+            int barH = 18;
+            drawBorderedBox(context, barX, barY, totalW, barH, 0xDD181B20, 0xFF3B82F6);
+            context.text(font, Component.literal(msg), barX + 8, barY + 5, 0xFF93C5FD, true);
+        } else if (hiddenCount > 0) {
+            String subject = switch (hiddenCount) {
+                case 1 -> firstHiddenName;
+                case 2 -> firstHiddenName + " & " + secondHiddenName;
+                default -> hiddenCount + " features";
+            };
+            String msg = subject + " hidden at " + formatZoomLabel(zoom);
+            String shortMsg = "Zoom in for " + subject;
+            String btnLabel = "Zoom In";
+            int msgW = font.width(msg);
+            int btnW = font.width(btnLabel) + 10;
+            int padX = 8;
+            int gap = 8;
+            int totalW = padX + msgW + gap + btnW + padX;
+            if (totalW > availableW) {
+                msg = shortMsg;
+                msgW = font.width(msg);
+                totalW = Math.min(availableW, padX + msgW + gap + btnW + padX);
+            }
+            int barX = minLeft + Math.max(0, (availableW - totalW) / 2);
+            int barY = 44;
+            int barH = 20;
+
+            drawBorderedBox(context, barX, barY, totalW, barH, 0xEE181B20, 0xFFF59E0B);
+            context.text(font, Component.literal(msg), barX + padX, barY + 6, 0xFFFCD34D, true);
+
+            zoomBtnX = barX + totalW - padX - btnW;
+            zoomBtnY = barY + 3;
+            zoomBtnW = btnW;
+            zoomBtnH = 14;
+            pendingZoomTargetLimit = smallestHiddenLimit;
+            zoomHintClickable = true;
+
+            boolean hovered = isInside(mouseX, mouseY, zoomBtnX, zoomBtnY, zoomBtnW, zoomBtnH);
+            drawBorderedBox(context, zoomBtnX, zoomBtnY, zoomBtnW, zoomBtnH, hovered ? 0xFF2563EB : 0xFF1E3A8A, 0xFF60A5FA);
+            context.text(font, Component.literal(btnLabel), zoomBtnX + 5, zoomBtnY + 3, 0xFFFFFFFF, true);
+        }
+    }
+
+    private void renderFilterDrawer(GuiGraphicsExtractor context, int mouseX, int mouseY) {
+        int drawerTop = 37;
+        int drawerBottom = height - 26;
+
+        context.fill(0, drawerTop, DRAWER_WIDTH, drawerBottom, 0xF5181E26);
+        context.fill(DRAWER_WIDTH, drawerTop, DRAWER_WIDTH + 1, drawerBottom, 0xFF2A3644);
+
+        context.fill(0, drawerTop, DRAWER_WIDTH, drawerTop + 28, 0xFF202732);
+        context.text(font, Component.literal("§lVisible Features"), 12, drawerTop + 10, 0xFFE2EDF7, true);
+
+        boolean allOnHovered = mouseX >= 135 && mouseX <= 190 && mouseY >= drawerTop + 5 && mouseY <= drawerTop + 22;
+        context.fill(135, drawerTop + 5, 190, drawerTop + 22, allOnHovered ? 0xFF3B82F6 : 0xFF2C3E50);
+        context.centeredText(font, Component.literal("All ON"), 162, drawerTop + 10, 0xFFFFFFFF);
+
+        boolean allOffHovered = mouseX >= 196 && mouseX <= 251 && mouseY >= drawerTop + 5 && mouseY <= drawerTop + 22;
+        context.fill(196, drawerTop + 5, 251, drawerTop + 22, allOffHovered ? 0xFFEF4444 : 0xFF2C3E50);
+        context.centeredText(font, Component.literal("All OFF"), 223, drawerTop + 10, 0xFFFFFFFF);
+
+        boolean showDone = CompletedManager.getInstance().isShowCompleted();
+        boolean doneHovered = mouseX >= 257 && mouseX <= 328 && mouseY >= drawerTop + 5 && mouseY <= drawerTop + 22;
+        int doneBg = showDone ? (doneHovered ? 0xFF166534 : 0xFF15803D) : (doneHovered ? 0xFF4B5563 : 0xFF374151);
+        context.fill(257, drawerTop + 5, 328, drawerTop + 22, doneBg);
+        context.centeredText(font, Component.literal(showDone ? "Done: ON" : "Done: OFF"), 292, drawerTop + 10, 0xFFFFFFFF);
+
+        context.enableScissor(0, drawerTop + 28, DRAWER_WIDTH, drawerBottom);
+
+        drawerScrollY = Math.max(0, Math.min(drawerScrollY, computeMaxDrawerScroll()));
+        int currentY = drawerTop + 34 - drawerScrollY;
+
+        for (StructureType.Category category : StructureType.Category.values()) {
+            context.text(font, Component.literal("§b§l" + category.getTitle()), 12, currentY, 0xFF90CAF9, true);
+            currentY += 16;
+
+            int col = 0;
+            for (StructureType type : StructureType.values()) {
+                if (type.getCategory() != category) continue;
+
+                int pillWidth = 100;
+                int pillHeight = 22;
+                int pillX = 10 + col * (pillWidth + 6);
+                int pillY = currentY;
+
+                boolean active = enabledStructures.contains(type);
+                boolean hovered = mouseX >= pillX && mouseX <= pillX + pillWidth && mouseY >= pillY && mouseY <= pillY + pillHeight;
+
+                int bgColor = active ? (hovered ? 0xFF2563EB : 0xFF1E3A8A) : (hovered ? 0xFF2D3748 : 0xFF1F2937);
+                int borderColor = active ? 0xFF60A5FA : 0xFF374151;
+                int textColor = active ? 0xFFFFFFFF : 0xFF9CA3AF;
+
+                drawBorderedBox(context, pillX, pillY, pillWidth, pillHeight, bgColor, borderColor);
+
+                StructureIconRenderer.renderIcon(context, type, pillX + 3, pillY + 3, 16, 16, false);
+
+                String name = type.getDisplayName();
+                if (font.width(name) > pillWidth - 26) {
+                    name = name.substring(0, Math.min(name.length(), 10)) + "..";
+                }
+                context.text(font, Component.literal(name), pillX + 22, pillY + 7, textColor, true);
+
+                col++;
+                if (col >= 3) {
+                    col = 0;
+                    currentY += pillHeight + 5;
+                }
+            }
+
+            if (col != 0) {
+                currentY += 27;
+            }
+            currentY += 10;
+        }
+
+        context.disableScissor();
+    }
+
+    private int computeMaxDrawerScroll() {
+        int drawerTop = 37;
+        int drawerBottom = height - 26;
+        int visibleH = Math.max(0, drawerBottom - (drawerTop + 28));
+        int contentH = 6;
+        for (StructureType.Category category : StructureType.Category.values()) {
+            contentH += 16;
+            int count = 0;
+            for (StructureType type : StructureType.values()) {
+                if (type.getCategory() == category) count++;
+            }
+            int rows = (count + 2) / 3;
+            contentH += rows * 27 + 10;
+        }
+        return Math.max(0, contentH - visibleH);
+    }
+
+    private int getTargetYForStructure(StructureLocation loc) {
+        int displayY = loc.blockY();
+        Minecraft client = Minecraft.getInstance();
+        if (client.level != null) {
+            if (loc.type() == StructureType.WITCH_HUT) {
+                double[] loadedRoof = StructureCalculator.findWitchHutRoofCenterInLoadedChunk(
+                        client.level, loc.blockX(), loc.blockZ()
+                );
+                if (loadedRoof != null) {
+                    return (int) Math.round(loadedRoof[1]);
+                }
+            }
+            if (StructureCalculator.isSurfaceStructure(loc.type())) {
+                int cx = loc.blockX() >> 4;
+                int cz = loc.blockZ() >> 4;
+                if (client.level.getChunkSource().hasChunk(cx, cz)) {
+                    int ground = client.level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE, loc.blockX(), loc.blockZ());
+                    if (ground > client.level.getMinY()) {
+                        displayY = ground;
+                    }
+                }
+            } else if (loc.type() == StructureType.RUINED_PORTAL) {
+                int loadedY = StructureCalculator.findRuinedPortalYInLoadedChunk(client.level, loc.blockX(), loc.blockZ());
+                if (loadedY != Integer.MIN_VALUE) {
+                    displayY = loadedY;
+                }
+            } else if (loc.type() == StructureType.MINESHAFT) {
+                net.minecraft.core.BlockPos exact = StructureCalculator.findNearestMineshaftPosInLoadedChunks(
+                        client.level, loc.blockX(), loc.blockY(), loc.blockZ()
+                );
+                if (exact != null) {
+                    displayY = exact.getY();
+                }
+            } else if (loc.type() == StructureType.DUNGEON) {
+                int loadedY = StructureCalculator.findSpawnerYInLoadedChunk(client.level, loc.blockX(), loc.blockZ());
+                if (loadedY != Integer.MIN_VALUE) {
+                    displayY = loadedY;
+                }
+            } else if (loc.type() == StructureType.IGLOO) {
+                int loadedY = StructureCalculator.findIglooRoofYInLoadedChunk(
+                        client.level, loc.blockX(), loc.blockZ()
+                );
+                if (loadedY != Integer.MIN_VALUE) {
+                    displayY = loadedY;
+                }
+            } else if (loc.type() == StructureType.BURIED_TREASURE || loc.type() == StructureType.GOLDEN_APPLE) {
+                net.minecraft.core.BlockPos chestPos = StructureCalculator.findChestPosInLoadedChunk(
+                        client.level, loc.type(), loc.blockX(), loc.blockY(), loc.blockZ()
+                );
+                if (chestPos != null) {
+                    displayY = chestPos.getY();
+                }
+            }
+        }
+        return displayY;
+    }
+
+    private static String formatTeleportCommand(StructureLocation loc, int targetY) {
+        if (loc.type() == StructureType.MINESHAFT) {
+            Minecraft client = Minecraft.getInstance();
+            if (client.level != null) {
+                net.minecraft.core.BlockPos exact = StructureCalculator.findNearestMineshaftPosInLoadedChunks(
+                        client.level, loc.blockX(), loc.blockY(), loc.blockZ()
+                );
+                if (exact != null) {
+                    return String.format("/tp @s %d %d %d", exact.getX(), exact.getY(), exact.getZ());
+                }
+            }
+        } else if (loc.type() == StructureType.BURIED_TREASURE || loc.type() == StructureType.GOLDEN_APPLE) {
+            Minecraft client = Minecraft.getInstance();
+            if (client.level != null) {
+                net.minecraft.core.BlockPos chestPos = StructureCalculator.findChestPosInLoadedChunk(
+                        client.level, loc.type(), loc.blockX(), loc.blockY(), loc.blockZ()
+                );
+                if (chestPos != null) {
+                    return String.format("/tp @s %d %d %d", chestPos.getX(), chestPos.getY() + 1, chestPos.getZ());
+                }
+            }
+            return String.format("/tp @s %d %d %d", loc.blockX(), targetY + 1, loc.blockZ());
+        } else if (loc.type() == StructureType.WITCH_HUT) {
+            Minecraft client = Minecraft.getInstance();
+            if (client.level != null) {
+                double[] loadedRoof = StructureCalculator.findWitchHutRoofCenterInLoadedChunk(
+                        client.level, loc.blockX(), loc.blockZ()
+                );
+                if (loadedRoof != null) {
+                    return String.format("/tp @s %d %d %d",
+                            (int) Math.floor(loadedRoof[0]),
+                            (int) Math.round(loadedRoof[1]),
+                            (int) Math.floor(loadedRoof[2]));
+                }
+            }
+        } else if (loc.type() == StructureType.END_CITY) {
+            boolean hasShip = loc.displayName().toLowerCase(java.util.Locale.ROOT).contains("with ship");
+            int safeY = hasShip ? (targetY - 1) : (targetY + 1);
+            return String.format("/tp @s %d %d %d", loc.blockX(), safeY, loc.blockZ());
+        }
+        return String.format("/tp @s %d %d %d", loc.blockX(), targetY, loc.blockZ());
+    }
+
+    private void renderStructureHoverTooltip(GuiGraphicsExtractor context, int mouseX, int mouseY) {
+        if (mouseY < 38 || mouseY > height - 28) return;
+        if (untrackButton != null && untrackButton.visible && untrackButton.isMouseOver(mouseX, mouseY)) return;
+
+        int halfW = width / 2;
+        int halfH = height / 2;
+        Minecraft client = Minecraft.getInstance();
+        long seed = SeedManager.getInstance().getActiveSeed();
+
+        long chunkArea = computeVisibleChunkArea();
+        boolean showCompleted = CompletedManager.getInstance().isShowCompleted();
+        for (StructureLocation loc : cachedStructures) {
+            if (!enabledStructures.contains(loc.type())) continue;
+            if (isHiddenAtZoom(loc.type(), chunkArea)) continue;
+
+            int screenX = (int) Math.round(halfW + (loc.blockX() - centerX) * zoom);
+            int screenY = (int) Math.round(halfH + (loc.blockZ() - centerZ) * zoom);
+
+            if (Math.abs(mouseX - screenX) <= 8 && Math.abs(mouseY - screenY) <= 8) {
+                boolean isComp = CompletedManager.getInstance().isCompleted(seed, currentDimension, loc.blockX(), loc.blockZ());
+                if (isComp && !showCompleted) continue;
+
+                int dist = 0;
+                if (client.player != null) {
+                    double dx = loc.blockX() - client.player.getX();
+                    double dz = loc.blockZ() - client.player.getZ();
+                    dist = (int) Math.round(Math.sqrt(dx * dx + dz * dz));
+                }
+
+                boolean isWp = net.seedbase.waypoint.WaypointManager.getInstance().isWaypointAt(loc.blockX(), loc.blockZ());
+                int displayY = getTargetYForStructure(loc);
+
+                List<Component> tooltip = new ArrayList<>();
+                tooltip.add(Component.literal("§6§l" + loc.displayName() + (isWp ? " §a[TRACKED]" : "")));
+                if (loc.type() == StructureType.DUNGEON) {
+                    tooltip.add(Component.literal("§6§l[POSSIBLE]"));
+                }
+                if (isComp) {
+                    tooltip.add(Component.literal("§a✔ Completed"));
+                }
+                tooltip.add(Component.literal(String.format("§fCoords: §b%d, %d, %d", loc.blockX(), displayY, loc.blockZ())));
+                tooltip.add(Component.literal("§7Distance: §e" + dist + " blocks"));
+                tooltip.add(Component.literal("§e[Click icon for Menu & Completed]"));
+                tooltip.add(Component.literal("§8[Shift-Click to copy /tp]"));
+                context.setComponentTooltipForNextFrame(font, tooltip, mouseX, mouseY);
+                break;
+            }
+        }
+    }
+
+    private record PopoverLayout(
+            int screenX, int screenY,
+            int cardX, int cardY, int cardW, int cardH, boolean placeAbove, int padX,
+            String title, String coordsText, String trackLabel, String copyLabel,
+            boolean isWp, boolean isDungeon,
+            int headerY, int trackBtnX, int trackBtnY, int trackBtnW, int trackBtnH,
+            int closeBtnX, int closeBtnY, int closeBtnSize,
+            int coordsRowY, int copyBtnX, int copyBtnY, int copyBtnW, int copyBtnH,
+            int badgeY, int badgeW, int badgeH,
+            int divY, int cbRowX, int cbRowY, int cbRowW, int cbRowH
+    ) {}
+
+    private PopoverLayout computePopoverLayout(StructureLocation loc, int targetY) {
+        int halfW = width / 2;
+        int halfH = height / 2;
+        int screenX = (int) Math.round(halfW + (loc.blockX() - centerX) * zoom);
+        int screenY = (int) Math.round(halfH + (loc.blockZ() - centerZ) * zoom);
+
+        if (screenX < -30 || screenX > width + 30 || screenY < -30 || screenY > height + 30) {
+            return null;
+        }
+
+        int padX = 10;
+        int gapTitleToTrack = 10;
+        int gapTrackToClose = 6;
+        int gapCoordsToCopy = 10;
+        boolean isDungeon = loc.type() == StructureType.DUNGEON;
+        boolean isWp = net.seedbase.waypoint.WaypointManager.getInstance().isWaypointAt(loc.blockX(), loc.blockZ());
+
+        String title = loc.displayName();
+        if (font.width("§l" + title) > 160) {
+            while (title.length() > 3 && font.width("§l" + title + "..") > 160) {
+                title = title.substring(0, title.length() - 1);
+            }
+            title = title + "..";
+        }
+        int titleW = font.width("§l" + title);
+
+        String trackLabel = isWp ? "Tracked" : "+ Track";
+        int trackBtnW = font.width(trackLabel) + 10;
+        int trackBtnH = 13;
+        int closeBtnSize = 13;
+
+        String coordsText = String.format("X: %d  Y: %d  Z: %d", loc.blockX(), targetY, loc.blockZ());
+        int coordsW = font.width(coordsText);
+        String copyLabel = "Copy";
+        int copyBtnW = font.width(copyLabel) + 10;
+        int copyBtnH = 13;
+
+        int badgeW = isDungeon ? (font.width("§lPOSSIBLE") + 10) : 0;
+        int badgeH = 13;
+
+        int headerNeedW = padX + titleW + gapTitleToTrack + trackBtnW + gapTrackToClose + closeBtnSize + padX;
+        int coordsNeedW = padX + coordsW + gapCoordsToCopy + copyBtnW + padX;
+        int cardW = Math.min(Math.max(width - 20, 120), Math.max(186, Math.max(headerNeedW, coordsNeedW)));
+
+        int cardH = isDungeon ? 95 : 78;
+        int cardX = Math.max(10, Math.min(width - cardW - 10, screenX - cardW / 2));
+        boolean placeAbove = (screenY - cardH - 12 >= 42);
+        int rawCardY = placeAbove ? (screenY - cardH - 10) : (screenY + 14);
+        int cardY = Math.max(42, Math.min(height - 26 - cardH - 6, rawCardY));
+
+        int rightEdge = cardX + cardW - padX;
+        int headerY = cardY + 8;
+        int closeBtnX = rightEdge - closeBtnSize;
+        int closeBtnY = headerY;
+        int trackBtnX = closeBtnX - gapTrackToClose - trackBtnW;
+        int trackBtnY = headerY;
+
+        int coordsRowY = cardY + 26;
+        int copyBtnX = rightEdge - copyBtnW;
+        int copyBtnY = coordsRowY;
+
+        int badgeY = cardY + 43;
+        int divY = isDungeon ? (cardY + 62) : (cardY + 45);
+
+        int cbRowX = cardX + padX;
+        int cbRowY = divY + 7;
+        int cbRowW = cardW - padX * 2;
+        int cbRowH = 18;
+
+        return new PopoverLayout(
+                screenX, screenY,
+                cardX, cardY, cardW, cardH, placeAbove, padX,
+                title, coordsText, trackLabel, copyLabel,
+                isWp, isDungeon,
+                headerY, trackBtnX, trackBtnY, trackBtnW, trackBtnH,
+                closeBtnX, closeBtnY, closeBtnSize,
+                coordsRowY, copyBtnX, copyBtnY, copyBtnW, copyBtnH,
+                badgeY, badgeW, badgeH,
+                divY, cbRowX, cbRowY, cbRowW, cbRowH
+        );
+    }
+
+    static void drawBorderedBox(GuiGraphicsExtractor context, int x, int y, int w, int h, int bgColor, int borderColor) {
+        context.fill(x, y, x + w, y + h, bgColor);
+        context.fill(x, y, x + w, y + 1, borderColor);
+        context.fill(x, y + h - 1, x + w, y + h, borderColor);
+        context.fill(x, y, x + 1, y + h, borderColor);
+        context.fill(x + w - 1, y, x + w, y + h, borderColor);
+    }
+
+    private static void drawPixelCloseIcon(GuiGraphicsExtractor context, int cx, int cy, int color) {
+        for (int i = -2; i <= 2; i++) {
+            context.fill(cx + i, cy + i, cx + i + 1, cy + i + 1, color);
+            context.fill(cx + i, cy - i, cx + i + 1, cy - i + 1, color);
+        }
+    }
+
+    private static void drawPixelCheckmark(GuiGraphicsExtractor context, int boxX, int boxY, int color) {
+        context.fill(boxX + 2, boxY + 5, boxX + 3, boxY + 7, color);
+        context.fill(boxX + 3, boxY + 6, boxX + 4, boxY + 8, color);
+        context.fill(boxX + 4, boxY + 7, boxX + 5, boxY + 9, color);
+        context.fill(boxX + 5, boxY + 6, boxX + 6, boxY + 8, color);
+        context.fill(boxX + 6, boxY + 5, boxX + 7, boxY + 7, color);
+        context.fill(boxX + 7, boxY + 4, boxX + 8, boxY + 6, color);
+        context.fill(boxX + 8, boxY + 3, boxX + 9, boxY + 5, color);
+        context.fill(boxX + 9, boxY + 3, boxX + 10, boxY + 4, color);
+    }
+
+    private static boolean isInside(double mx, double my, int x, int y, int w, int h) {
+        return mx >= x && mx <= x + w && my >= y && my <= y + h;
+    }
+
+    private void renderStructurePopover(GuiGraphicsExtractor context, int mouseX, int mouseY, long seed) {
+        if (selectedStructure == null) return;
+
+        PopoverLayout l = computePopoverLayout(selectedStructure, selectedTargetY);
+        if (l == null) return;
+
+        // 1. Subtle drop shadow
+        context.fill(l.cardX - 1, l.cardY - 1, l.cardX + l.cardW + 1, l.cardY + l.cardH + 1, 0x38000000);
+        context.fill(l.cardX - 2, l.cardY - 2, l.cardX + l.cardW + 2, l.cardY + l.cardH + 2, 0x18000000);
+
+        // 2. Card surface & crisp border
+        drawBorderedBox(context, l.cardX, l.cardY, l.cardW, l.cardH, 0xFFFFFFFF, 0xFFCBD5E1);
+        context.fill(l.cardX, l.cardY, l.cardX + l.cardW, l.cardY + 1, 0xFFE2E8F0);
+
+        // 3. Pointer triangle anchored toward structure icon when clear of clamping
+        int triX = Math.max(l.cardX + 14, Math.min(l.cardX + l.cardW - 14, l.screenX));
+        if (l.placeAbove && l.cardY + l.cardH < l.screenY - 2) {
+            int tipY = l.cardY + l.cardH;
+            context.fill(triX - 4, tipY, triX + 4, tipY + 1, 0xFFFFFFFF);
+            context.fill(triX - 3, tipY + 1, triX + 3, tipY + 2, 0xFFFFFFFF);
+            context.fill(triX - 2, tipY + 2, triX + 2, tipY + 3, 0xFFFFFFFF);
+            context.fill(triX - 1, tipY + 3, triX + 1, tipY + 4, 0xFFCBD5E1);
+        } else if (!l.placeAbove && l.cardY > l.screenY + 2) {
+            int tipY = l.cardY;
+            context.fill(triX - 4, tipY - 1, triX + 4, tipY, 0xFFFFFFFF);
+            context.fill(triX - 3, tipY - 2, triX + 3, tipY - 1, 0xFFFFFFFF);
+            context.fill(triX - 2, tipY - 3, triX + 2, tipY - 2, 0xFFFFFFFF);
+            context.fill(triX - 1, tipY - 4, triX + 1, tipY - 3, 0xFFCBD5E1);
+        }
+
+        // 4. Header Row: Structure Title, Track Button, Close Button
+        context.text(font, Component.literal("§l" + l.title), l.cardX + l.padX, l.headerY + 3, 0xFF111827, false);
+
+        boolean trackHovered = isInside(mouseX, mouseY, l.trackBtnX, l.trackBtnY, l.trackBtnW, l.trackBtnH);
+        int trackBg = l.isWp ? (trackHovered ? 0xFFBBF7D0 : 0xFFDCFCE7) : (trackHovered ? 0xFFDBEAFE : 0xFFEFF6FF);
+        int trackBorder = l.isWp ? 0xFF86EFAC : 0xFF93C5FD;
+        int trackTextColor = l.isWp ? 0xFF166534 : 0xFF1D4ED8;
+        drawBorderedBox(context, l.trackBtnX, l.trackBtnY, l.trackBtnW, l.trackBtnH, trackBg, trackBorder);
+        context.text(font, Component.literal(l.trackLabel), l.trackBtnX + 5, l.trackBtnY + 3, trackTextColor, false);
+
+        boolean closeHovered = isInside(mouseX, mouseY, l.closeBtnX, l.closeBtnY, l.closeBtnSize, l.closeBtnSize);
+        if (closeHovered) {
+            drawBorderedBox(context, l.closeBtnX, l.closeBtnY, l.closeBtnSize, l.closeBtnSize, 0xFFFEE2E2, 0xFFFCA5A5);
+        }
+        drawPixelCloseIcon(context, l.closeBtnX + l.closeBtnSize / 2, l.closeBtnY + l.closeBtnSize / 2, closeHovered ? 0xFFB91C1C : 0xFF475569);
+
+        // 5. Coordinates Row & Copy Button
+        context.text(font, Component.literal(l.coordsText), l.cardX + l.padX, l.coordsRowY + 3, 0xFF4B5563, false);
+
+        boolean copyHovered = isInside(mouseX, mouseY, l.copyBtnX, l.copyBtnY, l.copyBtnW, l.copyBtnH);
+        drawBorderedBox(context, l.copyBtnX, l.copyBtnY, l.copyBtnW, l.copyBtnH, copyHovered ? 0xFFDBEAFE : 0xFFEFF6FF, 0xFF93C5FD);
+        context.text(font, Component.literal(l.copyLabel), l.copyBtnX + 5, l.copyBtnY + 3, 0xFF1D4ED8, false);
+
+        // 6. Optional Status Badge & Divider
+        if (l.isDungeon) {
+            context.fill(l.cardX + l.padX, l.badgeY, l.cardX + l.padX + l.badgeW, l.badgeY + l.badgeH, 0xFFEAB308);
+            context.text(font, Component.literal("§lPOSSIBLE"), l.cardX + l.padX + 5, l.badgeY + 3, 0xFF111827, false);
+        }
+
+        context.fill(l.cardX + l.padX, l.divY, l.cardX + l.cardW - l.padX, l.divY + 1, 0xFFE5E7EB);
+
+        // 7. Completed Checkbox Row
+        boolean isComp = CompletedManager.getInstance().isCompleted(seed, currentDimension, selectedStructure.blockX(), selectedStructure.blockZ());
+        boolean cbHovered = isInside(mouseX, mouseY, l.cbRowX, l.cbRowY, l.cbRowW, l.cbRowH);
+
+        int rowBg = isComp ? (cbHovered ? 0xFFDCFCE7 : 0xFFECFDF5) : (cbHovered ? 0xFFF1F5F9 : 0xFFF8FAFC);
+        int rowBorder = isComp ? 0xFF86EFAC : 0xFFE2E8F0;
+        drawBorderedBox(context, l.cbRowX, l.cbRowY, l.cbRowW, l.cbRowH, rowBg, rowBorder);
+
+        int cbSize = 12;
+        int cbBoxX = l.cbRowX + 4;
+        int cbBoxY = l.cbRowY + (l.cbRowH - cbSize) / 2;
+
+        if (isComp) {
+            drawBorderedBox(context, cbBoxX, cbBoxY, cbSize, cbSize, 0xFF15803D, 0xFF166534);
+            drawPixelCheckmark(context, cbBoxX, cbBoxY, 0xFFFFFFFF);
+            context.text(font, Component.literal("§lCompleted"), cbBoxX + cbSize + 6, l.cbRowY + 6, 0xFF15803D, false);
+        } else {
+            drawBorderedBox(context, cbBoxX, cbBoxY, cbSize, cbSize, 0xFFFFFFFF, 0xFF64748B);
+            context.text(font, Component.literal("Completed"), cbBoxX + cbSize + 6, l.cbRowY + 6, 0xFF334155, false);
+        }
+    }
+
+    private void renderNotification(GuiGraphicsExtractor context) {
+        if (!statusNotification.isEmpty() && System.currentTimeMillis() < notificationExpireTime) {
+            int textW = font.width(statusNotification);
+            int notifX = (width - textW) / 2;
+            int notifY = height - 48;
+            context.fill(notifX - 8, notifY - 4, notifX + textW + 8, notifY + 14, 0xEE1E272E);
+            context.fill(notifX - 8, notifY + 13, notifX + textW + 8, notifY + 14, 0xFF2ECC71);
+            context.text(font, Component.literal(statusNotification), notifX, notifY, 0xFF2ECC71, true);
+        }
+    }
+
+    public void showNotification(String message) {
+        this.statusNotification = message;
+        this.notificationExpireTime = System.currentTimeMillis() + 3000;
+    }
+
+    @Override
+    public boolean mouseClicked(MouseButtonEvent event, boolean wasHandled) {
+        double mouseX = event.x();
+        double mouseY = event.y();
+        int button = event.button();
+
+        if ((untrackButton != null && untrackButton.visible && untrackButton.isMouseOver(mouseX, mouseY))
+                || (scannedSeedsButton != null && scannedSeedsButton.visible && scannedSeedsButton.isMouseOver(mouseX, mouseY))) {
+            return super.mouseClicked(event, wasHandled);
+        }
+
+        if (filterDrawerOpen && mouseX <= DRAWER_WIDTH && mouseY >= 37 && mouseY <= height - 26) {
+            int drawerTop = 37;
+
+            if (mouseX >= 135 && mouseX <= 190 && mouseY >= drawerTop + 5 && mouseY <= drawerTop + 22) {
+                enabledStructures.addAll(EnumSet.allOf(StructureType.class));
+                showSlimeChunks = true;
+                invalidateStructureCache();
+                saveFeatures();
+                return true;
+            }
+
+            if (mouseX >= 196 && mouseX <= 251 && mouseY >= drawerTop + 5 && mouseY <= drawerTop + 22) {
+                enabledStructures.clear();
+                showSlimeChunks = false;
+                invalidateStructureCache();
+                saveFeatures();
+                return true;
+            }
+
+            if (mouseX >= 257 && mouseX <= 328 && mouseY >= drawerTop + 5 && mouseY <= drawerTop + 22) {
+                boolean show = CompletedManager.getInstance().toggleShowCompleted();
+                if (!show && selectedStructure != null) {
+                    long seed = SeedManager.getInstance().getActiveSeed();
+                    if (CompletedManager.getInstance().isCompleted(seed, currentDimension, selectedStructure.blockX(), selectedStructure.blockZ())) {
+                        selectedStructure = null;
+                    }
+                }
+                showNotification("Show Completed: " + (show ? "ON" : "OFF"));
+                return true;
+            }
+
+            int currentY = drawerTop + 34 - drawerScrollY;
+            for (StructureType.Category category : StructureType.Category.values()) {
+                currentY += 16;
+                int col = 0;
+                for (StructureType type : StructureType.values()) {
+                    if (type.getCategory() != category) continue;
+
+                    int pillWidth = 100;
+                    int pillHeight = 22;
+                    int pillX = 10 + col * (pillWidth + 6);
+                    int pillY = currentY;
+
+                    if (mouseX >= pillX && mouseX <= pillX + pillWidth && mouseY >= pillY && mouseY <= pillY + pillHeight) {
+                        if (enabledStructures.contains(type)) {
+                            enabledStructures.remove(type);
+                            if (type == StructureType.SLIME_CHUNK) showSlimeChunks = false;
+                        } else {
+                            enabledStructures.add(type);
+                            if (type == StructureType.SLIME_CHUNK) showSlimeChunks = true;
+                        }
+                        invalidateStructureCache();
+                        saveFeatures();
+                        return true;
+                    }
+
+                    col++;
+                    if (col >= 3) {
+                        col = 0;
+                        currentY += pillHeight + 5;
+                    }
+                }
+                if (col != 0) currentY += 27;
+                currentY += 10;
+            }
+            return true;
+        }
+
+        if (mouseY > 38 && mouseY < height - 28) {
+            if (zoomHintClickable && isInside(mouseX, mouseY, zoomBtnX, zoomBtnY, zoomBtnW, zoomBtnH)) {
+                setZoom(computeTargetZoomForChunkLimit(pendingZoomTargetLimit));
+                this.selectedStructure = null;
+                invalidateStructureCache();
+                return true;
+            }
+
+            int halfW = width / 2;
+            int halfH = height / 2;
+
+            if (selectedStructure != null) {
+                PopoverLayout l = computePopoverLayout(selectedStructure, selectedTargetY);
+                if (l == null) {
+                    selectedStructure = null;
+                } else {
+                    if (isInside(mouseX, mouseY, l.closeBtnX, l.closeBtnY, l.closeBtnSize, l.closeBtnSize)) {
+                        selectedStructure = null;
+                        return true;
+                    }
+
+                    if (isInside(mouseX, mouseY, l.trackBtnX, l.trackBtnY, l.trackBtnW, l.trackBtnH)) {
+                        if (l.isWp) {
+                            net.seedbase.waypoint.WaypointManager.getInstance().clearWaypoint();
+                            showNotification("Waypoint cleared");
+                        } else {
+                            net.seedbase.waypoint.WaypointManager.getInstance().setWaypoint(
+                                    selectedStructure.type(),
+                                    selectedStructure.displayName(),
+                                    selectedStructure.blockX(),
+                                    selectedTargetY,
+                                    selectedStructure.blockZ(),
+                                    currentDimension
+                            );
+                            showNotification("Waypoint set: " + selectedStructure.displayName());
+                        }
+                        return true;
+                    }
+
+                    if (isInside(mouseX, mouseY, l.copyBtnX, l.copyBtnY, l.copyBtnW, l.copyBtnH)) {
+                        String cmd = formatTeleportCommand(selectedStructure, selectedTargetY);
+                        Minecraft.getInstance().keyboardHandler.setClipboard(cmd);
+                        showNotification("Copied: " + cmd);
+                        return true;
+                    }
+
+                    if (isInside(mouseX, mouseY, l.cbRowX, l.cbRowY, l.cbRowW, l.cbRowH)) {
+                        long seed = SeedManager.getInstance().getActiveSeed();
+                        boolean nowComp = CompletedManager.getInstance().toggleCompleted(seed, currentDimension, selectedStructure.blockX(), selectedStructure.blockZ());
+                        showNotification(nowComp ? "Marked as Completed" : "Marked as Uncompleted");
+                        return true;
+                    }
+
+                    if (isInside(mouseX, mouseY, l.cardX, l.cardY, l.cardW, l.cardH)) {
+                        return true;
+                    }
+
+                    selectedStructure = null;
+                }
+            }
+
+            long seed = SeedManager.getInstance().getActiveSeed();
+            long chunkArea = computeVisibleChunkArea();
+            boolean showCompleted = CompletedManager.getInstance().isShowCompleted();
+            for (StructureLocation loc : cachedStructures) {
+                if (!enabledStructures.contains(loc.type())) continue;
+                if (isHiddenAtZoom(loc.type(), chunkArea)) continue;
+
+                int screenX = (int) Math.round(halfW + (loc.blockX() - centerX) * zoom);
+                int screenY = (int) Math.round(halfH + (loc.blockZ() - centerZ) * zoom);
+
+                if (Math.abs(mouseX - screenX) <= 8 && Math.abs(mouseY - screenY) <= 8) {
+                    boolean isComp = CompletedManager.getInstance().isCompleted(seed, currentDimension, loc.blockX(), loc.blockZ());
+                    if (isComp && !showCompleted) continue;
+                    int targetY = getTargetYForStructure(loc);
+
+                    if (event.hasShiftDown()) {
+                        String cmd = formatTeleportCommand(loc, targetY);
+                        Minecraft.getInstance().keyboardHandler.setClipboard(cmd);
+                        showNotification("Copied: " + cmd);
+                        return true;
+                    }
+
+                    selectedStructure = loc;
+                    selectedTargetY = targetY;
+                    return true;
+                }
+            }
+
+            // Dragging map with Left Click, Right Click, or Middle Click
+            this.dragging = true;
+            this.dragStartX = mouseX;
+            this.dragStartZ = mouseY;
+            return true;
+        }
+
+        return super.mouseClicked(event, wasHandled);
+    }
+
+    private void requestStructuresUpdate(
+            long seed,
+            StructureType.Dimension dim,
+            int minCX,
+            int minCZ,
+            int maxCX,
+            int maxCZ,
+            List<StructureType> features,
+            boolean includeDungeonGapples
+    ) {
+        if (seed == 0L || features.isEmpty()) {
+            targetStructureQuery = null;
+            cachedStructures = Collections.emptyList();
+            return;
+        }
+        if (sessionCachedSeed != seed) {
+            SESSION_VIEWPORTS.clear();
+            sessionCachedSeed = seed;
+        }
+        int featuresHash = features.hashCode();
+        targetStructureQuery = new StructureQuery(seed, dim, minCX, minCZ, maxCX, maxCZ, List.copyOf(features), includeDungeonGapples);
+        if (!includeDungeonGapples) {
+            if (WIDE_UPDATE_PENDING.compareAndSet(false, true)) {
+                WIDE_STRUCTURE_WORKER.submit(() -> runQueryWorkerLoop(WIDE_UPDATE_PENDING, false));
+            }
+        } else {
+            if (STRUCTURE_UPDATE_PENDING.compareAndSet(false, true)) {
+                STRUCTURE_WORKER.submit(() -> runQueryWorkerLoop(STRUCTURE_UPDATE_PENDING, true));
+            }
+        }
+        ViewportSnapshot existing = SESSION_VIEWPORTS.get(dim);
+        if (existing != null && existing.seed() == seed && existing.featuresHash() == featuresHash && cachedStructures.isEmpty()) {
+            cachedStructures = existing.structures();
+        }
+    }
+
+    private static void runQueryWorkerLoop(AtomicBoolean pendingFlag, boolean closeZoomWorker) {
+        if (ACTIVE_WORKER_COUNT.getAndIncrement() == 0) {
+            structureComputeStartMs = System.currentTimeMillis();
+        }
+        structureComputing = true;
+        try {
+            while (pendingFlag.getAndSet(false)) {
+                try {
+                    StructureQuery query = targetStructureQuery;
+                    if (query == null || query.seed() == 0L || query.features().isEmpty()) {
+                        SeedMapScreen screen = activeScreenInstance;
+                        if (screen != null) {
+                            screen.cachedStructures = Collections.emptyList();
+                        }
+                        continue;
+                    }
+                    if (query.includeDungeonGapples() != closeZoomWorker) {
+                        continue;
+                    }
+                    java.util.function.BooleanSupplier cancelled = () -> {
+                        StructureQuery cur = targetStructureQuery;
+                        return cur != null && cur != query;
+                    };
+                    List<StructureLocation> found;
+                    if (query.dim() == StructureType.Dimension.OVERWORLD
+                            && !query.includeDungeonGapples()
+                            && query.features().contains(StructureType.GOLDEN_APPLE)) {
+                        List<StructureType> baseFeatures = new ArrayList<>(query.features().size());
+                        for (StructureType t : query.features()) {
+                            if (t != StructureType.GOLDEN_APPLE) {
+                                baseFeatures.add(t);
+                            }
+                        }
+                        List<StructureLocation> gapples = StructureCalculator.findZoomedOutGoldenApplesInRegion(
+                                query.seed(), query.minCX(), query.minCZ(), query.maxCX(), query.maxCZ(), cancelled
+                        );
+                        if (cancelled.getAsBoolean()) {
+                            continue;
+                        }
+                        if (!baseFeatures.isEmpty()) {
+                            SeedMapScreen midScreen = activeScreenInstance;
+                            if (midScreen != null && midScreen.currentDimension == query.dim()) {
+                                midScreen.cachedStructures = List.copyOf(gapples);
+                            }
+                            found = new ArrayList<>(gapples.size() + 64);
+                            found.addAll(gapples);
+                            found.addAll(StructureCalculator.findStructuresInRegion(
+                                    query.seed(), query.dim(), query.minCX(), query.minCZ(), query.maxCX(), query.maxCZ(), baseFeatures, cancelled
+                            ));
+                        } else {
+                            found = gapples;
+                        }
+                    } else {
+                        found = StructureCalculator.findStructuresInRegion(
+                                query.seed(), query.dim(), query.minCX(), query.minCZ(), query.maxCX(), query.maxCZ(), query.features(), cancelled
+                        );
+                    }
+                    if (cancelled.getAsBoolean()) {
+                        continue;
+                    }
+                    List<StructureLocation> immutableFound = List.copyOf(found);
+                    if (sessionCachedSeed == query.seed()) {
+                        SESSION_VIEWPORTS.put(query.dim(), new ViewportSnapshot(
+                                query.seed(),
+                                query.dim(),
+                                query.features().hashCode(),
+                                query.includeDungeonGapples(),
+                                query.minCX(),
+                                query.minCZ(),
+                                query.maxCX(),
+                                query.maxCZ(),
+                                immutableFound
+                        ));
+                    }
+                    StructureQuery latest = targetStructureQuery;
+                    SeedMapScreen screen = activeScreenInstance;
+                    if (screen != null && latest != null
+                            && query.seed() == latest.seed()
+                            && query.dim() == latest.dim()
+                            && query.includeDungeonGapples() == latest.includeDungeonGapples()
+                            && query.features().equals(latest.features())
+                            && screen.currentDimension == query.dim()) {
+                        screen.cachedStructures = immutableFound;
+                    }
+                } catch (Exception e) {
+                    e.printStackTrace();
+                }
+            }
+        } finally {
+            if (ACTIVE_WORKER_COUNT.decrementAndGet() <= 0) {
+                ACTIVE_WORKER_COUNT.set(0);
+                structureComputing = false;
+            }
+        }
+    }
+
+    @Override
+    public boolean mouseReleased(MouseButtonEvent event) {
+        this.dragging = false;
+        return super.mouseReleased(event);
+    }
+
+    @Override
+    public boolean mouseDragged(MouseButtonEvent event, double deltaX, double deltaY) {
+        if (dragging) {
+            this.centerX -= deltaX / zoom;
+            this.centerZ -= deltaY / zoom;
+            return true;
+        }
+        return super.mouseDragged(event, deltaX, deltaY);
+    }
+
+    @Override
+    public boolean keyPressed(net.minecraft.client.input.KeyEvent event) {
+        if (seedInputField != null && seedInputField.isFocused()) {
+            return super.keyPressed(event);
+        }
+
+        int key = event.key();
+        if (key == com.mojang.blaze3d.platform.InputConstants.KEY_ESCAPE && selectedStructure != null) {
+            selectedStructure = null;
+            return true;
+        }
+
+        double panSpeed = 64.0 / zoom;
+
+        if (key == com.mojang.blaze3d.platform.InputConstants.KEY_W || key == com.mojang.blaze3d.platform.InputConstants.KEY_UP) {
+            this.centerZ -= panSpeed;
+            return true;
+        }
+        if (key == com.mojang.blaze3d.platform.InputConstants.KEY_S || key == com.mojang.blaze3d.platform.InputConstants.KEY_DOWN) {
+            this.centerZ += panSpeed;
+            return true;
+        }
+        if (key == com.mojang.blaze3d.platform.InputConstants.KEY_A || key == com.mojang.blaze3d.platform.InputConstants.KEY_LEFT) {
+            this.centerX -= panSpeed;
+            return true;
+        }
+        if (key == com.mojang.blaze3d.platform.InputConstants.KEY_D || key == com.mojang.blaze3d.platform.InputConstants.KEY_RIGHT) {
+            this.centerX += panSpeed;
+            return true;
+        }
+        if (key == com.mojang.blaze3d.platform.InputConstants.KEY_C || key == com.mojang.blaze3d.platform.InputConstants.KEY_SPACE) {
+            centerOnPlayer();
+            return true;
+        }
+        if (key == com.mojang.blaze3d.platform.InputConstants.KEY_EQUALS || key == com.mojang.blaze3d.platform.InputConstants.KEY_ADD) {
+            setZoom(zoom * 1.25);
+            return true;
+        }
+        if (key == com.mojang.blaze3d.platform.InputConstants.KEY_MINUS) {
+            setZoom(zoom / 1.25);
+            return true;
+        }
+
+        return super.keyPressed(event);
+    }
+
+    private void centerOnPlayer() {
+        Minecraft client = Minecraft.getInstance();
+        if (client.player != null) {
+            this.centerX = client.player.getX();
+            this.centerZ = client.player.getZ();
+            StructureType.Dimension playerDim = switch (client.player.level().dimension().identifier().getPath()) {
+                case "the_nether" -> StructureType.Dimension.NETHER;
+                case "the_end" -> StructureType.Dimension.END;
+                default -> StructureType.Dimension.OVERWORLD;
+            };
+            this.selectedStructure = null;
+            if (this.currentDimension != playerDim) {
+                switchDimension(playerDim);
+            }
+            showNotification("Centered on " + client.player.getName().getString());
+        }
+    }
+
+    @Override
+    public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
+        if (filterDrawerOpen && mouseX <= DRAWER_WIDTH) {
+            int maxScroll = computeMaxDrawerScroll();
+            drawerScrollY = Math.max(0, Math.min(drawerScrollY - (int) (verticalAmount * 24), maxScroll));
+            return true;
+        }
+
+        if (verticalAmount != 0) {
+            double oldZoom = zoom;
+            setZoom(verticalAmount > 0 ? zoom * 1.25 : zoom / 1.25);
+
+            int halfW = width / 2;
+            int halfH = height / 2;
+            centerX += (mouseX - halfW) * (1.0 / oldZoom - 1.0 / zoom);
+            centerZ += (mouseY - halfH) * (1.0 / oldZoom - 1.0 / zoom);
+            return true;
+        }
+        return super.mouseScrolled(mouseX, mouseY, horizontalAmount, verticalAmount);
+    }
+
+    private void setZoom(double targetZoom) {
+        this.zoom = net.seedbase.config.SeedConfigManager.setMapZoomMemory(targetZoom);
+    }
+
+    @Override
+    public boolean isPauseScreen() {
+        return false;
+    }
+}

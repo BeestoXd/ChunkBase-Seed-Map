@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Pre-Release & Official Builds
+    url: https://github.com/BeestoXd/ChunkBase-Seed-Map/releases
+    about: Download the latest compiled SeedBase Fabric mod JARs and check release notes.

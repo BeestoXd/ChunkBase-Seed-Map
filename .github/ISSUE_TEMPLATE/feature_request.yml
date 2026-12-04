@@ -1,0 +1,54 @@
+name: Feature Request
+description: Propose a new structure locator, map tool, UI improvement, or quality-of-life feature.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: category
+    attributes:
+      label: Feature Category
+      options:
+        - New Structure / World Feature Locator
+        - Seed Map GUI & Controls
+        - Minimap HUD
+        - 3D In-World Waypoint HUD
+        - Client Commands (/seedbase)
+        - Disk Cache / Scanned Seeds Management
+        - Mod Integration / Compatibility
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Use Case
+      description: What gameplay task or workflow is currently difficult or missing?
+      placeholder: "When exploring The End at wide zoom levels, I want to..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: Describe clearly how the feature should look, behave, and be controlled by the player.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives or Reference Examples
+      description: Optional screenshots, ChunkBase URLs, or alternative designs you considered.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Pre-Submission Checklist
+      options:
+        - label: I checked existing issues to confirm this feature is not already open.
+          required: true
+        - label: This feature works purely client-side without requiring custom server-side packets.
+          required: true

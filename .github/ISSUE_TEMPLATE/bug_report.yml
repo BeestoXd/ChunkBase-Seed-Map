@@ -1,0 +1,123 @@
+name: Bug Report
+description: Report a crash, broken UI behavior, command failure, or general defect in SeedBase.
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Provide clear reproduction details below so the issue can be reproduced and fixed accurately. For misplaced structure pins or biome mismatches on a specific seed, consider using the **Structure / Biome Mismatch Report** template instead.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected Component
+      description: Which part of SeedBase is affected?
+      options:
+        - Seed Map GUI (Pan, Zoom, Filter Drawer, Popover)
+        - Minimap HUD Overlay
+        - 3D In-World Waypoint Marker
+        - Structure Locators & Coordinates
+        - Biome / Slime Chunk Rendering
+        - Disk Cache & Scanned Seeds Menu
+        - Commands (/seedbase, /seedmap)
+        - Multiplayer Seed Detection / Saving
+        - Client Crash / Startup Failure
+    validations:
+      required: true
+
+  - type: input
+    id: mod_version
+    attributes:
+      label: SeedBase Version
+      description: Exact mod version or pre-release build number (for example, 1.0.0 or v1.0.0-pre Build #12).
+      placeholder: "1.0.0"
+    validations:
+      required: true
+
+  - type: input
+    id: game_env
+    attributes:
+      label: Minecraft, Fabric Loader, and Fabric API Versions
+      description: Versions currently installed in your launcher profile.
+      placeholder: "Minecraft 26.3, Fabric Loader 0.20.1, Fabric API 0.168.0+26.3"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: session_type
+    attributes:
+      label: World Environment
+      options:
+        - Singleplayer
+        - Multiplayer (Vanilla / Fabric Server)
+        - Multiplayer (Paper / Purpur / Spigot / Proxy)
+        - Both Singleplayer and Multiplayer
+    validations:
+      required: true
+
+  - type: input
+    id: world_seed
+    attributes:
+      label: World Seed & Coordinates (if applicable)
+      description: Include the numeric seed, dimension, and [X, Y, Z] coordinates if the bug depends on a location.
+      placeholder: "Seed: 281112960592733167 | The End | X: 1316, Y: 63, Z: -1176"
+    validations:
+      required: false
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      description: Exact sequence of actions that triggers the bug.
+      placeholder: |
+        1. Enter world with seed ...
+        2. Press B to open SeedBase Map
+        3. Switch to The End tab and zoom out to ...
+        4. Observe ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Behavior
+      description: What should have happened?
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual Behavior
+      description: What actually happened instead? Attach screenshots if visual.
+    validations:
+      required: true
+
+  - type: textarea
+    id: other_mods
+    attributes:
+      label: Other Installed Mods
+      description: List any other client mods installed (Sodium, Iris, Xaero's Minimap, Mod Menu, etc.) or state "Only Fabric API".
+      placeholder: "Fabric API, Mod Menu, Sodium"
+    validations:
+      required: false
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Crash Report / latest.log Output
+      description: Paste relevant stack traces or error lines from `.minecraft/logs/latest.log` or `.minecraft/crash-reports/`.
+      render: text
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: Pre-Submission Checklist
+      options:
+        - label: I searched open and closed issues to make sure this bug has not already been reported.
+          required: true
+        - label: I tested on the latest SeedBase release or nightly pre-release build.
+          required: true

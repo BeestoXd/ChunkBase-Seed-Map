@@ -1,0 +1,205 @@
+package net.seedbase.command;
+
+import com.mojang.brigadier.arguments.StringArgumentType;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
+import net.minecraft.client.Minecraft;
+import net.minecraft.network.chat.ClickEvent;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.HoverEvent;
+import net.minecraft.network.chat.MutableComponent;
+import net.seedbase.core.SeedManager;
+import net.seedbase.core.StructureCalculator;
+import net.seedbase.core.StructureCalculator.StructureLocation;
+import net.seedbase.core.StructureType;
+import net.seedbase.gui.SeedMapScreen;
+
+public final class SeedBaseCommand {
+    private SeedBaseCommand() {}
+
+    public static void register() {
+        ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> {
+            dispatcher.register(
+                ClientCommands.literal("seedbase")
+                    .executes(ctx -> {
+                        Minecraft client = Minecraft.getInstance();
+                        client.execute(() -> client.setScreenAndShow(new SeedMapScreen()));
+                        return 1;
+                    })
+                    .then(ClientCommands.literal("map")
+                        .executes(ctx -> {
+                            Minecraft client = Minecraft.getInstance();
+                            client.execute(() -> client.setScreenAndShow(new SeedMapScreen()));
+                            return 1;
+                        })
+                    )
+                    .then(ClientCommands.literal("scan")
+                        .executes(ctx -> {
+                            Minecraft client = Minecraft.getInstance();
+                            if (client.getSingleplayerServer() != null) {
+                                boolean success = SeedManager.getInstance().scanSingleplayerSeed(client);
+                                if (success) {
+                                    long seed = SeedManager.getInstance().getActiveSeed();
+                                    ctx.getSource().sendFeedback(Component.literal("§a[SeedBase] Seed successfully retrieved from singleplayer world: §e" + seed));
+                                } else {
+                                    ctx.getSource().sendError(Component.literal("§c[SeedBase] Could not read seed from singleplayer world."));
+                                }
+                            } else {
+                                ctx.getSource().sendFeedback(Component.literal("§c[SeedBase] Automatic scan is only available in Singleplayer."));
+                                ctx.getSource().sendFeedback(Component.literal("§e[SeedBase] On multiplayer servers, please enter the seed manually via §b/seedbase seed <value>§e or click 'Set Seed' in the Map GUI."));
+                            }
+                            return 1;
+                        })
+                    )
+                    .then(ClientCommands.literal("clear")
+                        .executes(ctx -> {
+                            SeedManager.getInstance().clearActiveSeed();
+                            ctx.getSource().sendFeedback(Component.literal("§a[SeedBase] Cleared active and cached seed."));
+                            return 1;
+                        })
+                    )
+                    .then(ClientCommands.literal("waypoint")
+                        .then(ClientCommands.literal("clear")
+                            .executes(ctx -> {
+                                net.seedbase.waypoint.WaypointManager.getInstance().clearWaypoint();
+                                ctx.getSource().sendFeedback(Component.literal("§a[SeedBase] Waypoint marker cleared."));
+                                return 1;
+                            })
+                        )
+                    )
+                    .then(ClientCommands.literal("wp")
+                        .then(ClientCommands.literal("clear")
+                            .executes(ctx -> {
+                                net.seedbase.waypoint.WaypointManager.getInstance().clearWaypoint();
+                                ctx.getSource().sendFeedback(Component.literal("§a[SeedBase] Waypoint marker cleared."));
+                                return 1;
+                            })
+                        )
+                    )
+                    .then(ClientCommands.literal("minimap")
+                        .executes(ctx -> {
+                            boolean enabled = net.seedbase.config.SeedConfigManager.toggleMinimap();
+                            ctx.getSource().sendFeedback(Component.literal("§6[SeedBase] §fMinimap: " + (enabled ? "§aEnabled" : "§cDisabled")));
+                            return 1;
+                        })
+                        .then(ClientCommands.literal("on")
+                            .executes(ctx -> {
+                                net.seedbase.config.SeedConfigManager.setMinimapEnabled(true);
+                                ctx.getSource().sendFeedback(Component.literal("§6[SeedBase] §fMinimap: §aEnabled"));
+                                return 1;
+                            })
+                        )
+                        .then(ClientCommands.literal("off")
+                            .executes(ctx -> {
+                                net.seedbase.config.SeedConfigManager.setMinimapEnabled(false);
+                                ctx.getSource().sendFeedback(Component.literal("§6[SeedBase] §fMinimap: §cDisabled"));
+                                return 1;
+                            })
+                        )
+                    )
+                    .then(ClientCommands.literal("seed")
+                        .executes(ctx -> {
+                            long seed = SeedManager.getInstance().getActiveSeed();
+                            if (seed == 0L) {
+                                ctx.getSource().sendFeedback(Component.literal("§c[SeedBase] Seed is not set. Use §e/seedbase seed <value>§c or click 'Set Seed' in the Map."));
+                            } else {
+                                ctx.getSource().sendFeedback(Component.literal("§a[SeedBase] Current active seed: §e" + seed));
+                            }
+                            return 1;
+                        })
+                        .then(ClientCommands.literal("clear")
+                            .executes(ctx -> {
+                                SeedManager.getInstance().clearActiveSeed();
+                                ctx.getSource().sendFeedback(Component.literal("§a[SeedBase] Cleared active and cached seed."));
+                                return 1;
+                            })
+                        )
+                        .then(ClientCommands.argument("value", StringArgumentType.string())
+                            .executes(ctx -> {
+                                String value = StringArgumentType.getString(ctx, "value").trim();
+                                long seed;
+                                try {
+                                    seed = Long.parseLong(value);
+                                } catch (NumberFormatException e) {
+                                    seed = value.hashCode();
+                                }
+                                boolean resetCompleted = SeedManager.getInstance().switchActiveSeed(seed, true);
+                                ctx.getSource().sendFeedback(Component.literal(
+                                        "§a[SeedBase] Seed successfully set to: §e" + seed
+                                                + (resetCompleted ? " §7(saved, completed markers cleared)" : " §7(saved)")
+                                ));
+                                return 1;
+                            })
+                        )
+                    )
+                    .then(ClientCommands.literal("locate")
+                        .then(ClientCommands.argument("structure", StringArgumentType.string())
+                            .suggests((ctx, builder) -> {
+                                for (StructureType type : StructureType.values()) {
+                                    builder.suggest(type.getId());
+                                }
+                                return builder.buildFuture();
+                            })
+                            .executes(ctx -> {
+                                String strId = StringArgumentType.getString(ctx, "structure");
+                                StructureType type = StructureType.fromId(strId);
+                                if (type == null) {
+                                    ctx.getSource().sendError(Component.literal("§c[SeedBase] Unknown structure: " + strId));
+                                    return 0;
+                                }
+
+                                long seed = SeedManager.getInstance().getActiveSeed();
+                                if (seed == 0L) {
+                                    ctx.getSource().sendError(Component.literal("§c[SeedBase] Please set the world seed first via /seedbase seed <value>."));
+                                    return 0;
+                                }
+
+                                Minecraft client = Minecraft.getInstance();
+                                int originX = (client.player != null) ? client.player.getBlockX() : 0;
+                                int originZ = (client.player != null) ? client.player.getBlockZ() : 0;
+
+                                StructureLocation loc = StructureCalculator.findNearest(seed, type, originX, originZ, 8000);
+                                if (loc == null) {
+                                    ctx.getSource().sendFeedback(Component.literal("§e[SeedBase] No " + type.getDisplayName() + " found within 8000 blocks radius."));
+                                } else {
+                                    int dx = loc.blockX() - originX;
+                                    int dz = loc.blockZ() - originZ;
+                                    int dist = (int) Math.round(Math.sqrt(dx * dx + dz * dz));
+
+                                    int tpY = loc.blockY();
+                                    if (loc.type() == StructureType.END_CITY) {
+                                        tpY = loc.displayName().toLowerCase(java.util.Locale.ROOT).contains("with ship")
+                                                ? (loc.blockY() - 1)
+                                                : (loc.blockY() + 1);
+                                    }
+                                    int finalTpY = tpY;
+                                    MutableComponent msg = Component.literal("§6[SeedBase] §fNearest " + loc.displayName() + ": §b[" + loc.blockX() + ", " + loc.blockY() + ", " + loc.blockZ() + "] §7(" + dist + " blocks)");
+                                    MutableComponent tpBtn = Component.literal(" §a§l[CLICK TO TELEPORT]")
+                                            .withStyle(style -> style
+                                                    .withClickEvent(new ClickEvent.SuggestCommand(String.format("/tp @s %d %d %d", loc.blockX(), finalTpY, loc.blockZ())))
+                                                    .withHoverEvent(new HoverEvent.ShowText(Component.literal("§7Click to paste teleport command into chat."))));
+                                    msg.append(tpBtn);
+                                    ctx.getSource().sendFeedback(msg);
+
+                                    net.seedbase.waypoint.WaypointManager.getInstance().setWaypoint(
+                                            type, loc.displayName(), loc.blockX(), loc.blockY(), loc.blockZ(), type.getDimension()
+                                    );
+                                    ctx.getSource().sendFeedback(Component.literal("§a[SeedBase] In-world waypoint marker set to " + loc.displayName() + "!"));
+                                }
+                                return 1;
+                            })
+                        )
+                    )
+            );
+
+            dispatcher.register(
+                ClientCommands.literal("seedmap")
+                    .executes(ctx -> {
+                        Minecraft client = Minecraft.getInstance();
+                        client.execute(() -> client.setScreenAndShow(new SeedMapScreen()));
+                        return 1;
+                    })
+            );
+        });
+    }
+}

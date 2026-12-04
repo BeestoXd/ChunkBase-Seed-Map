@@ -1,0 +1,94 @@
+name: Structure / Biome Mismatch Report
+description: Report inaccurate structure coordinates, missing structure pins, wrong variant icons, or biome mismatches against vanilla worldgen.
+title: "[Locator]: "
+labels: ["bug", "locator-accuracy"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form whenever a structure pin, height `Y`, variant icon (such as Village biome, Dungeon spawner, Golden Apple source, or End City ship status), or biome tile does not match vanilla world generation.
+
+  - type: dropdown
+    id: dimension
+    attributes:
+      label: Dimension
+      options:
+        - Overworld
+        - The Nether
+        - The End
+    validations:
+      required: true
+
+  - type: input
+    id: structure_type
+    attributes:
+      label: Structure or Feature Name
+      description: Which structure or feature is inaccurate?
+      placeholder: "End City (with ship) / Ocean Ruin / Golden Apple / Cave / Village"
+    validations:
+      required: true
+
+  - type: input
+    id: seed
+    attributes:
+      label: Exact Numeric World Seed
+      description: Paste the exact 64-bit world seed from `/seed` or `/seedbase seed`.
+      placeholder: "281112960592733167"
+    validations:
+      required: true
+
+  - type: input
+    id: predicted_coords
+    attributes:
+      label: Coordinates Shown by SeedBase
+      description: Exact [X, Y, Z] shown on the Seed Map tooltip, popover, or waypoint marker.
+      placeholder: "X: -1497, Y: 61, Z: -265"
+    validations:
+      required: true
+
+  - type: input
+    id: actual_coords
+    attributes:
+      label: Actual In-Game Coordinates (or "Does not exist")
+      description: Exact [X, Y, Z] in the world, or note if the structure failed to generate or generated a different variant.
+      placeholder: "Actual Elytra frame at X: -1482, Y: 138, Z: -310"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: world_type
+    attributes:
+      label: World Generation Settings
+      options:
+        - Vanilla Default Worldgen (Singleplayer or Vanilla Server)
+        - Large Biomes
+        - Amplified
+        - Custom Datapack / Worldgen Mod Installed
+    validations:
+      required: true
+
+  - type: input
+    id: versions
+    attributes:
+      label: SeedBase & Minecraft Versions
+      placeholder: "SeedBase 1.0.0, Minecraft 26.3"
+    validations:
+      required: true
+
+  - type: textarea
+    id: details
+    attributes:
+      label: Screenshots & Additional Context
+      description: Attach an in-game screenshot (with F3 or Minimap coordinates visible) and/or Seed Map screenshot if available.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Verification
+      options:
+        - label: This world was originally generated in the same Minecraft version (not upgraded from older chunks).
+          required: true
+        - label: No world-generation datapacks or terrain mods altered this chunk.
+          required: true

@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "seedbase",
+  "version": "${version}",
+  "name": "SeedBase",
+  "description": "Interactive ChunkBase Seed Map inside Minecraft: locates biomes, structures (ancient city, trial chamber, village, end city, etc.), slime chunks, and manages seeds for singleplayer & multiplayer.",
+  "authors": [
+    "BeestoXd"
+  ],
+  "contact": {
+    "homepage": "https://github.com/BeestoXd/ChunkBase-Seed-Map",
+    "sources": "https://github.com/BeestoXd/ChunkBase-Seed-Map",
+    "issues": "https://github.com/BeestoXd/ChunkBase-Seed-Map/issues"
+  },
+  "license": "MIT",
+  "icon": "assets/seedbase/icon.png",
+  "environment": "client",
+  "entrypoints": {
+    "main": [
+      "net.seedbase.SeedBaseMod"
+    ],
+    "client": [
+      "net.seedbase.client.SeedBaseClient"
+    ]
+  },
+  "mixins": [
+    "seedbase.mixins.json"
+  ],
+  "depends": {
+    "fabricloader": ">=0.16.0",
+    "minecraft": "~26.3",
+    "java": ">=25",
+    "fabric-api": "*"
+  },
+  "suggests": {
+    "modmenu": "*"
+  }
+}

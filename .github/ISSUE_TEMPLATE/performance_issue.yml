@@ -1,0 +1,58 @@
+name: Performance / Lag Report
+description: Report frame drops, slow structure scans, high memory usage, or disk cache latency.
+title: "[Perf]: "
+labels: ["performance"]
+body:
+  - type: dropdown
+    id: scenario
+    attributes:
+      label: Where Does the Slowdown Happen?
+      options:
+        - Opening the Seed Map GUI
+        - Zooming Out Wide on Seed Map
+        - Panning / Dragging the Seed Map
+        - In-Game Gameplay with Minimap Enabled
+        - Opening or Deleting Entries in Scanned Seeds
+    validations:
+      required: true
+
+  - type: input
+    id: context
+    attributes:
+      label: Dimension, Zoom Level, and Active Features
+      description: Which dimension, zoom level (shown in the bottom status bar), and features were enabled?
+      placeholder: "Overworld | Zoom: 1px = 16m | Enabled: Biome, Golden Apple, Village, Desert Temple"
+    validations:
+      required: true
+
+  - type: input
+    id: versions
+    attributes:
+      label: SeedBase & Minecraft Versions
+      placeholder: "SeedBase 1.0.0, Minecraft 26.3, Fabric API 0.168.0+26.3"
+    validations:
+      required: true
+
+  - type: input
+    id: specs
+    attributes:
+      label: CPU, OS, Storage Type, and Allocated JVM RAM
+      placeholder: "Ryzen 7 7800X3D, Windows 11, NVMe SSD, 4 GB RAM allocated"
+    validations:
+      required: true
+
+  - type: textarea
+    id: metrics
+    attributes:
+      label: Observed Behavior & Timing
+      description: Describe the stutter duration, scan delay, FPS drop, or memory growth you observed.
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Spark Profile / JVM Thread Dump / Logs (Optional)
+      description: Paste a Spark profiler link or relevant log lines if captured.
+    validations:
+      required: false

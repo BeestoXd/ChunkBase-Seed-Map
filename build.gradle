@@ -1,0 +1,58 @@
+plugins {
+    id 'net.fabricmc.fabric-loom' version "${loom_version}"
+    id 'maven-publish'
+}
+
+version = project.mod_version
+group = project.maven_group
+
+base {
+    archivesName = project.archives_base_name
+}
+
+repositories {
+    mavenCentral()
+    maven {
+        name = 'Fabric'
+        url = 'https://maven.fabricmc.net/'
+    }
+}
+
+dependencies {
+    minecraft libs.minecraft
+    implementation libs.fabric.loader
+    implementation libs.fabric.api
+}
+
+processResources {
+    def mcVersion = libs.versions.minecraft.get()
+    def loaderVersion = libs.versions.fabric.loader.get()
+
+    inputs.property "version", project.version
+    inputs.property "minecraft_version", mcVersion
+    inputs.property "loader_version", loaderVersion
+
+    filesMatching("fabric.mod.json") {
+        expand "version": project.version,
+                "minecraft_version": mcVersion,
+                "loader_version": loaderVersion
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    it.options.release = 25
+    it.options.encoding = "UTF-8"
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
+    withSourcesJar()
+}
+
+jar {
+    from("LICENSE") {
+        rename { "${it}_${project.base.archivesName.get()}" }
+    }
+}
