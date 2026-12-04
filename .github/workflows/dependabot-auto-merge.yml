@@ -1,6 +1,13 @@
-name: Dependabot Auto-Merge
+name: Fabric API Auto-Updater & Dependabot Guard
 
 on:
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize]
+    branches:
+      - main
   workflow_run:
     workflows:
       - "Pull Request Verification"
@@ -12,14 +19,46 @@ permissions:
   pull-requests: write
 
 jobs:
-  auto-merge-fabric:
-    name: Merge Verified Fabric Dependency PR
+  guard-dependabot-mc-version:
+    name: Guard Dependabot Minecraft Version Suffix
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' && github.actor == 'dependabot[bot]'
+    steps:
+      - name: Checkout PR Branch
+        uses: actions/checkout@v7
+
+      - name: Verify Fabric API Matches Target Minecraft Version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 - << 'EOF'
+          import os, re, subprocess
+
+          with open("gradle/libs.versions.toml", "r", encoding="utf-8") as f:
+              toml = f.read()
+
+          mc_match = re.search(r'^minecraft\s*=\s*"([^"]+)"', toml, re.M)
+          fapi_match = re.search(r'^fabric-api\s*=\s*"([^"]+)"', toml, re.M)
+          if mc_match and fapi_match:
+              mc_ver = mc_match.group(1)
+              fapi_ver = fapi_match.group(1)
+              expected_suffix = f"+{mc_ver}"
+              if "+" in fapi_ver and not fapi_ver.endswith(expected_suffix):
+                  msg = f"Closing automatically: `{fapi_ver}` targets a different Minecraft version than `{mc_ver}`."
+                  subprocess.run(["gh", "pr", "close", os.environ["PR_NUMBER"], "-R", os.environ["REPO"], "-c", msg, "--delete-branch"], check=False)
+          EOF
+
+  auto-merge-verified-pr:
+    name: Auto-Merge Verified Dependabot PR
     runs-on: ubuntu-latest
     if: >
+      github.event_name == 'workflow_run' &&
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.conclusion == 'success'
     steps:
-      - name: Approve and Squash-Merge Verified Dependabot PR
+      - name: Approve and Merge Verified Dependabot PR
         uses: actions/github-script@v9
         with:
           script: |
@@ -50,3 +89,67 @@ jobs:
                 merge_method: 'squash',
               });
             }
+
+  sync-fabric-api:
+    name: Sync Latest Fabric API for Active Minecraft Version
+    runs-on: ubuntu-latest
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+
+      - name: Check Fabric Maven for Newer Matching Fabric API
+        id: check
+        run: |
+          python3 - << 'EOF'
+          import os, re, urllib.request, xml.etree.ElementTree as ET
+
+          with open("gradle/libs.versions.toml", "r", encoding="utf-8") as f:
+              toml = f.read()
+
+          mc_ver = re.search(r'^minecraft\s*=\s*"([^"]+)"', toml, re.M).group(1)
+          cur_fapi = re.search(r'^fabric-api\s*=\s*"([^"]+)"', toml, re.M).group(1)
+          suffix = f"+{mc_ver}"
+
+          url = "https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/maven-metadata.xml"
+          with urllib.request.urlopen(url, timeout=20) as resp:
+              root = ET.fromstring(resp.read())
+
+          matching = [v.text.strip() for v in root.findall("./versioning/versions/version") if v.text and v.text.strip().endswith(suffix)]
+          latest = matching[-1] if matching else cur_fapi
+
+          out = os.environ["GITHUB_OUTPUT"]
+          with open(out, "a", encoding="utf-8") as gh_out:
+              if latest != cur_fapi:
+                  updated = re.sub(r'^(fabric-api\s*=\s*)"[^"]+"', f'\\1"{latest}"', toml, count=1, flags=re.M)
+                  with open("gradle/libs.versions.toml", "w", encoding="utf-8") as wf:
+                      wf.write(updated)
+                  gh_out.write("updated=true\n")
+                  gh_out.write(f"old_version={cur_fapi}\n")
+                  gh_out.write(f"new_version={latest}\n")
+              else:
+                  gh_out.write("updated=false\n")
+          EOF
+
+      - name: Set up JDK 25
+        if: steps.check.outputs.updated == 'true'
+        uses: actions/setup-java@v6
+        with:
+          distribution: 'temurin'
+          java-version: '25'
+          cache: 'gradle'
+
+      - name: Verify Updated Fabric API Compiles
+        if: steps.check.outputs.updated == 'true'
+        run: |
+          chmod +x ./gradlew
+          ./gradlew clean build --no-daemon
+
+      - name: Commit and Push Updated Fabric API
+        if: steps.check.outputs.updated == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add gradle/libs.versions.toml
+          git commit -m "build(deps): update fabric-api from ${{ steps.check.outputs.old_version }} to ${{ steps.check.outputs.new_version }}"
+          git push origin HEAD:main
