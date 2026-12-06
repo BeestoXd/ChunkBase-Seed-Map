@@ -1,76 +1,165 @@
+<p align="center">
+  <img src="images/main.png" alt="ChunkBase Seed Map" width="760">
+</p>
+
 # ChunkBase Seed Map
 
-An in-game interactive seed map and seed cracking mod for **Fabric** on Minecraft **26.3**. Directly inspired by ChunkBase, SeedBase allows players to view a complete interactive map in-game with biomes, slime chunks, player position, all 34 structure locations, and an **embedded In-Game Seed Cracking Engine** to discover multiplayer world seeds without OP permissions.
+**ChunkBase Seed Map** (`SeedBase`) is a client-side Fabric mod for **Minecraft 26.3** that brings an interactive ChunkBase-style biome and structure map directly inside the game. Browse biomes, slime chunks, and 35 structure and terrain features across the Overworld, Nether, and The End, track targets in 3D space with an on-screen waypoint HUD, and view nearby terrain on a live corner minimap.
 
 ---
 
-## 🌟 Built-In Multiplayer Seed Cracking Engine
+## Features
 
-When playing on multiplayer servers where `/seed` is blocked (`Unknown or incomplete command`), SeedBase provides two mathematical seed reconstruction methods directly inside the mod:
-
-### Method 1: Instant Dungeon Spawner Solver (Fastest — ~1 second)
-1. Find any standard Monster Room / Dungeon (Zombie, Skeleton, or Spider spawner underground).
-2. Stand inside the room near the spawner.
-3. Run the command:
-   ```text
-   /seedbase crack dungeon
-   ```
-4. **How it works**: The mod analyzes the exact pattern of cobblestone vs mossy cobblestone on the dungeon floor (each block has a 25% mossy chance evaluated via Minecraft's PRNG). By reversing the LCG state and matching the player's current biome, the mod cracks the 64-bit world seed immediately!
-
-### Method 2: Multi-Structure Position Solver
-If you haven't found a dungeon yet, you can solve the seed using any 2 structures you visit in the world:
-1. Walk to the center of your first structure (e.g., Village):
-   ```text
-   /seedbase crack add village
-   ```
-2. Walk to your second structure (e.g., Desert Temple, Witch Hut, Trial Chamber, Pillager Outpost):
-   ```text
-   /seedbase crack add desert_temple
-   ```
-3. Run the solver:
-   ```text
-   /seedbase crack start
-   ```
-   *(Or click the **Crack Seed** button in the Map GUI!)*
-4. The mod runs a multi-threaded progressive search across structure chunk grid offsets, solves the 48-bit base seed, and verifies the 64-bit seed using biome sampling!
+- Runs entirely on the client (`environment: client`), working in Singleplayer and on vanilla or modded Multiplayer servers when you know the world seed.
+- Renders full-color biome maps and 35 toggleable features across all three dimensions:
+  - Overworld: Village (biome variants), Abandoned Camp, Trial Chamber, Trail Ruins, Stronghold, Ancient City, Slime Chunk, Pillager Outpost, Woodland Mansion, Dungeon (Zombie, Skeleton, and Spider spawners), Buried Treasure, Ruined Portal, Desert Temple, Cave, Mineshaft, Ocean Monument, Lava Pool, Iron Vein, Copper Vein, Amethyst Geode, Ravine, Jungle Temple, Fossil, Shipwreck, Witch Hut, Ocean Ruin, Igloo, Enchanted Golden Apple chests, and Desert Well.
+  - Nether: Nether Fortress, Bastion Remnant, Ruined Portal, and Nether Fossil.
+  - The End: End City (`with ship` and `without ship` distinct icons) and outer-island End Gateway.
+- Places 3D in-world waypoint markers with real-time distance readouts and a top-left live Minimap HUD showing cardinal directions, coordinates, current biome, and tracked targets.
+- Pinpoints End Cities down to specific piece blocks: `End City (with ship)` targets the Elytra item frame inside the End Ship (`end_city/ship`), while `End City (without ship)` targets the top center of the highest `end_city/tower_top`.
+- Saves scanned regions to disk in `64x64`-chunk sector files (`config/seedbase/cache/`) so reopening the map, switching dimensions, or restarting Minecraft loads previously scanned structures without rescanning, and lists cached worlds in the `Scanned Seeds` browser.
+- Tracks visited structures per seed with toggleable green checkmarks (`Done: ON/OFF`) and remembers seeds automatically per multiplayer server address.
 
 ---
 
-## 🗺️ Interactive Map GUI Features
+## Video Showcase
 
-* **Complete Feature Parity**: 34 toggleable features matching ChunkBase (Featured, New, Overworld, Nether and End).
-* **Interactive Drawer**: Click **Features (X)** to open the ChunkBase-style selection drawer with clean pill badges.
-* **Pan & Zoom**: Drag with left-click, scroll with mouse wheel (0.1x to 4.0x zoom).
-* **Slime Chunks Overlay**: Translucent green overlay on valid slime chunks.
-* **Structure Hover Tooltips**: Displays structure name, exact coordinates `[X, Y, Z]`, distance from player, and click-to-copy `/tp` command.
-* **Crack Seed & Set Seed Buttons**: Easily trigger in-mod cracking or manually paste seeds in the top bar.
+Watch the full in-game demonstration on YouTube: [https://www.youtube.com/watch?v=vv46a1hJiRg](https://www.youtube.com/watch?v=vv46a1hJiRg)
+
+[![ChunkBase Seed Map Video Showcase](https://i.ytimg.com/vi/vv46a1hJiRg/maxresdefault.jpg)](https://www.youtube.com/watch?v=vv46a1hJiRg)
 
 ---
 
-## ⌨️ Controls & Commands
+## Screenshots
+
+### Interactive Biome & Structure Map
+![Overworld interactive biome and structure map](images/1.png)
+*Full-screen Overworld map displaying biomes, dungeons by spawner type, mineshafts, iron and copper veins, ruined portals, villages, and completed checkmarks.*
+
+### Feature Filter Drawer
+![Visible Features drawer across dimensions](images/2.png)
+*ChunkBase-style `Visible Features` drawer with quick `All ON`, `All OFF`, and `Done: ON` controls grouped across Overworld, Nether, and The End.*
+
+### In-World 3D Waypoint & Live Minimap (Ruined Portal)
+![3D HUD waypoint tracking a Ruined Portal](images/3.png)
+*3D HUD marker guiding you straight to a tracked Ruined Portal alongside the corner minimap with live coordinates and biome readout.*
+
+### Village Waypoint Tracking
+![3D HUD waypoint tracking a Plains Village](images/4.png)
+*Tracking a Plains Village directly in-game after selecting its icon on the seed map.*
+
+### Exact End City (With Ship) Tracking
+![Exact End City with ship waypoint on Elytra item frame](images/5.png)
+*`End City (with ship)` waypoint locked directly onto the Elytra item frame inside the End Ship.*
+
+---
+
+## Requirements & Installation
+
+1. Install **Minecraft 26.3** with **Fabric Loader** `0.16.0` or newer (tested against `0.20.1`) and **Java 25** or newer.
+2. Download and place **Fabric API** (`0.169.0+26.3` or newer for Minecraft `26.3`) into your `.minecraft/mods` folder.
+3. Download the latest `seedbase-*.jar` from the [Releases page](https://github.com/BeestoXd/ChunkBase-Seed-Map/releases) and drop it into `.minecraft/mods`.
+4. Launch Minecraft, join a world, and press **`B`** to open the Seed Map.
+
+---
+
+## Controls & Commands
 
 | Key / Command | Action |
 | :--- | :--- |
-| **`B` Key** | Opens the SeedBase Map GUI directly in-game. |
-| `/seedbase` or `/seedmap` | Opens the SeedBase Map GUI. |
-| `/seedbase crack` | Displays current status and cracking instructions. |
-| `/seedbase crack dungeon` | Scans the current monster room floor and cracks the seed instantly. |
-| `/seedbase crack add <type>` | Records the current position as a structure (`village`, `desert_temple`, `witch_hut`, `trial_chamber`, etc.). |
-| `/seedbase crack start` | Starts multi-threaded seed cracking from recorded structures. |
-| `/seedbase crack clear` | Clears recorded structure points. |
-| `/seedbase seed` | Displays the active world seed. |
-| `/seedbase seed <value>` | Manually sets and saves the seed for this server. |
-| `/seedbase scan` | Queries `/seed` from the server (with automatic error suppression if restricted). |
-| `/seedbase locate <structure>` | Finds nearest structure candidate with clickable teleport coordinates. |
+| **`B` Key** | Opens the SeedBase Map screen in-game (rebindable in `Options -> Controls -> Key Binds -> SeedBase`). |
+| **`N` Key** | Toggles the top-left live Minimap HUD on or off (rebindable in Controls). |
+| **Left-Click Drag / Scroll** | Pans across the map and zooms between `1px = 128m` and `4.0x`. |
+| **Click Structure Icon** | Opens the structure details popup to track a 3D waypoint, mark as done, or copy/paste `/tp` coordinates. |
+| `/seedbase` or `/seedmap` | Opens the SeedBase Map screen. |
+| `/seedbase scan` | Reads and applies the world seed automatically from the integrated server (Singleplayer only). |
+| `/seedbase seed` | Prints the currently active world seed in chat. |
+| `/seedbase seed <value>` | Sets and saves the world seed for the current world or multiplayer server (accepts numeric seeds or text strings). |
+| `/seedbase seed clear` or `/seedbase clear` | Clears the active and saved seed for the current world or server. |
+| `/seedbase locate <structure>` | Finds the nearest structure of that type within 8,000 blocks, prints clickable `/tp` coordinates, and sets a 3D waypoint. |
+| `/seedbase minimap [on\|off]` | Toggles or explicitly enables/disables the corner Minimap HUD. |
+| `/seedbase waypoint clear` or `/seedbase wp clear` | Removes the active 3D in-world waypoint marker. |
 
 ---
 
-## 🔨 Building the Mod
+## Frequently Asked Questions (FAQ)
 
-To compile the mod into a production `.jar` file:
+### Does this mod work on multiplayer servers?
+Yes. ChunkBase Seed Map is a client-only mod, so the server does not need to install it and you can join vanilla, Fabric, Paper, or Purpur servers normally. Because multiplayer servers do not send the world seed to clients, click **`Set Seed`** in the top-right corner of the map (or run `/seedbase seed <value>`) and enter the seed. The mod remembers that seed automatically for that server IP on future logins.
 
-```cmd
-.\build.bat
+### Can this mod find or crack unknown seeds on multiplayer servers?
+No. Automatic seed detection (`Get seed` in the GUI or `/seedbase scan`) only reads the seed from your own local Singleplayer world. On multiplayer servers where `/seed` is restricted and the seed is private, the mod will not guess or crack the seed for you.
+
+### Which Minecraft version, mod loader, and Java version are supported?
+This release targets **Minecraft 26.3** running on **Fabric Loader** (`>=0.16.0`) with **Fabric API** and **Java 25+**. Forge, NeoForge, and Quilt are not directly supported.
+
+### Why do some structures stay hidden until I zoom in?
+High-density features such as Dungeons, Iron and Copper Veins, Mineshafts, Caves, Ravines, Lava Pools, Fossils, Amethyst Geodes, and Slime Chunks can have hundreds or thousands of markers in a single zoomed-out view. To keep map rendering responsive and prevent icon clutter, features unlock across zoom area tiers (`2,500` chunks for micro features, `40,000` chunks for dense underground features, and `786,432` chunks for regional structures). Scroll the mouse wheel to zoom in, or click the zoom hint banner at the top of the map to jump straight to the required zoom level.
+
+### Why doesn't the map rescan from scratch every time I reopen it?
+Every scanned area across Overworld, Nether, and The End is written to a persistent sector cache on disk (`64x64` chunks per sector file). Closing and reopening the map, switching dimensions, or restarting the game reloads cached structures directly from disk. You can also click **`Scanned Seeds`** in the map screen to inspect cached structure counts per dimension and switch back to any previously scanned seed.
+
+### How does End City tracking distinguish cities with an End Ship from cities without one?
+The End City locator runs full piece-generation layout checks for every valid End City start:
+- Cities that generate an `end_city/ship` piece use the winged **`End City (with ship)`** icon, and 3D tracking points directly to the **Elytra item frame** inside the ship cabin (snapping to the live `ItemFrame` entity once the chunk loads).
+- Cities without a ship use the standard **`End City (without ship)`** icon, and 3D tracking points to the top center of the highest **`end_city/tower_top`** piece.
+
+### Why does a structure on my server not match the map?
+Three things commonly cause differences between predicted coordinates and a multiplayer world:
+1. The entered seed is wrong, or the server uses separate seeds per dimension (a common option on Paper and Purpur servers, where Nether or End has its own seed).
+2. The chunk was generated in an earlier Minecraft version before the world was upgraded to `26.3`.
+3. The world runs server-side terrain or structure datapacks/mods (such as Terralith, Tectonic, or custom structure spacing configs) that change biome layouts or placement salts.
+
+### How do I mark a structure as visited or remove a 3D waypoint?
+Click any structure icon on the map to open its popup card. From there you can toggle its completed state (which places a green checkmark over the icon on the map) or start/stop 3D tracking. Completed checkmarks are saved per seed and can be hidden globally with the **`Done: ON/OFF`** button inside the `Features` drawer. To clear an active 3D waypoint at any time, click **`Untrack`** on the map screen or run `/seedbase wp clear`.
+
+### How do I turn off the corner minimap or change keybinds?
+Press **`N`** in-game or run `/seedbase minimap off` to hide the minimap HUD. To change either **`B`** (`Open Seed Map`) or **`N`** (`Toggle Minimap`), open `Options -> Controls -> Key Binds` and scroll to the **SeedBase** category.
+
+### Where are configuration files and cached structure data saved?
+Everything is stored locally inside your Minecraft profile under `config/seedbase/`:
+- `config/seedbase/seeds.json` stores saved server seeds, active feature toggles, minimap visibility, and last map zoom.
+- `config/seedbase/completed.json` stores per-seed completed structure checkmarks.
+- `config/seedbase/cache/<dimension>/<seed>/` stores binary `s.<sx>.<sz>.bin` sector cache files. Deleting this `cache` folder safely resets cached scans without losing your saved seeds or checkmarks.
+
+### Is it safe to use on public servers?
+ChunkBase Seed Map runs purely client-side and sends no custom network packets to the server. Even so, many survival SMP and competitive servers prohibit seed maps or structure locators in their rules. Always check your server's allowed-mods list before using it on multiplayer.
+
+---
+
+## What if I find a bug?
+
+If you run into a crash, visual glitch, FPS drop, or an inaccurate biome or structure location, please report it on the [GitHub Issue Tracker](https://github.com/BeestoXd/ChunkBase-Seed-Map/issues/new/choose).
+
+Before opening a new ticket:
+1. Search [existing issues](https://github.com/BeestoXd/ChunkBase-Seed-Map/issues) to check whether the problem has already been reported.
+2. Check the [Releases page](https://github.com/BeestoXd/ChunkBase-Seed-Map/releases) to verify it still happens on the latest release or `v*-pre` nightly build.
+
+When submitting a report, open the matching form and include the details below so the problem can be reproduced quickly:
+- Open a [Bug Report](https://github.com/BeestoXd/ChunkBase-Seed-Map/issues/new?template=bug_report.yml) for crashes, UI glitches, or broken keybinds/HUD, and attach your Minecraft version (`26.3`), Fabric Loader & Fabric API versions, SeedBase version, list of installed mods, steps to reproduce, and `.minecraft/logs/latest.log` (plus the crash report from `.minecraft/crash-reports/` if the game crashed).
+- Open a [Structure / Biome Inaccuracy report](https://github.com/BeestoXd/ChunkBase-Seed-Map/issues/new?template=structure_inaccuracy.yml) for wrong coordinates, missing structures, or mismatched ship/spawner variants, and include the exact numeric world seed, dimension (`Overworld`, `Nether`, or `The End`), block coordinates (`X, Y, Z`), confirmation that the world was generated in vanilla `26.3` without worldgen datapacks, and a screenshot comparing the map against `/locate` or the in-game world.
+- Open a [Performance / Lag Issue report](https://github.com/BeestoXd/ChunkBase-Seed-Map/issues/new?template=performance_issue.yml) for stutters, slow scanning, or high memory usage, and include your zoom level, enabled features in the `Features` drawer, dimension, allocated JVM RAM, and system specs.
+
+---
+
+## Building from Source
+
+Requires **JDK 25** or newer:
+
+```bash
+./gradlew build
 ```
 
-The resulting Fabric mod JAR is located in `build/libs/seedbase-1.0.0.jar`.
+On Windows PowerShell or Command Prompt:
+
+```powershell
+.\gradlew.bat build
+```
+
+The compiled mod JAR is output to `build/libs/seedbase-1.0.0.jar`.
+
+---
+
+## License
+
+Released under the [MIT License](LICENSE).
