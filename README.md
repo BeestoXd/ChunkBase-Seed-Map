@@ -56,10 +56,12 @@ Watch the full in-game demonstration on YouTube: [https://www.youtube.com/watch?
 
 ## Requirements & Installation
 
+<!-- requirements:start -->
 1. Install **Minecraft 26.3** with **Fabric Loader** `0.16.0` or newer (tested against `0.20.1`) and **Java 25** or newer.
 2. Download and place **Fabric API** (`0.169.0+26.3` or newer for Minecraft `26.3`) into your `.minecraft/mods` folder.
-3. Download the latest `seedbase-*.jar` from the [Releases page](https://github.com/BeestoXd/ChunkBase-Seed-Map/releases) and drop it into `.minecraft/mods`.
+3. Download `seedbase-1.0.0.jar` from the [Releases page](https://github.com/BeestoXd/ChunkBase-Seed-Map/releases) and drop it into `.minecraft/mods`.
 4. Launch Minecraft, join a world, and press **`B`** to open the Seed Map.
+<!-- requirements:end -->
 
 ---
 
@@ -91,7 +93,9 @@ Yes. ChunkBase Seed Map is a client-only mod, so the server does not need to ins
 No. Automatic seed detection (`Get seed` in the GUI or `/seedbase scan`) only reads the seed from your own local Singleplayer world. On multiplayer servers where `/seed` is restricted and the seed is private, the mod will not guess or crack the seed for you.
 
 ### Which Minecraft version, mod loader, and Java version are supported?
-This release targets **Minecraft 26.3** running on **Fabric Loader** (`>=0.16.0`) with **Fabric API** and **Java 25+**. Forge, NeoForge, and Quilt are not directly supported.
+<!-- faq-versions:start -->
+This release targets **Minecraft 26.3** running on **Fabric Loader** (`>=0.16.0`, tested against `0.20.1`) with **Fabric API** (`0.169.0+26.3`) and **Java 25+**. Forge, NeoForge, and Quilt are not directly supported.
+<!-- faq-versions:end -->
 
 ### Why do some structures stay hidden until I zoom in?
 High-density features such as Dungeons, Iron and Copper Veins, Mineshafts, Caves, Ravines, Lava Pools, Fossils, Amethyst Geodes, and Slime Chunks can have hundreds or thousands of markers in a single zoomed-out view. To keep map rendering responsive and prevent icon clutter, features unlock across zoom area tiers (`2,500` chunks for micro features, `40,000` chunks for dense underground features, and `786,432` chunks for regional structures). Scroll the mouse wheel to zoom in, or click the zoom hint banner at the top of the map to jump straight to the required zoom level.
@@ -144,6 +148,7 @@ When submitting a report, open the matching form and include the details below s
 
 ## Building from Source
 
+<!-- build-source:start -->
 Requires **JDK 25** or newer:
 
 ```bash
@@ -157,6 +162,7 @@ On Windows PowerShell or Command Prompt:
 ```
 
 The compiled mod JAR is output to `build/libs/seedbase-1.0.0.jar`.
+<!-- build-source:end -->
 
 ---
 

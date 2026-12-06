@@ -43,6 +43,19 @@ jobs:
       - name: Build Project
         run: ./gradlew clean build --no-daemon
 
+      - name: Sync README Version Updates
+        if: github.ref == 'refs/heads/main'
+        run: |
+          if ! git diff --quiet README.md; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add README.md
+            git commit -m "docs(readme): sync Requirements & Installation versions"
+            git fetch origin main
+            git rebase origin/main
+            git push origin HEAD:refs/heads/main
+          fi
+
       - name: Get Project Version
         id: metadata
         run: |
@@ -52,6 +65,7 @@ jobs:
             exit 1
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "commit_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Upload Mod Jar
         uses: actions/upload-artifact@v7
@@ -76,7 +90,7 @@ jobs:
             ### SeedBase v${{ steps.metadata.outputs.version }}-pre
             Automated pre-release build generated from the latest changes on `main`.
 
-            - Commit: ${{ github.sha }}
+            - Commit: ${{ steps.metadata.outputs.commit_sha }}
             - Branch: ${{ github.ref_name }}
             - Build Date: ${{ github.event.head_commit.timestamp }}
             - Build: #${{ github.run_number }}
