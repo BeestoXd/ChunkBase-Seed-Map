@@ -166,6 +166,12 @@ The compiled mod JAR is output to `build/libs/seedbase-1.0.0.jar`.
 
 ---
 
+## Contributing
+
+Contributions, bug reports, and locator accuracy fixes are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) for local JDK 25 + Fabric Loom setup, package architecture, disk-cache versioning rules, Conventional Commit requirements, and the Pull Request checklist.
+
+---
+
 ## License
 
 Released under the [MIT License](LICENSE).

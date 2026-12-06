@@ -1,6 +1,6 @@
 ## Summary
 
-<!-- Describe what this Pull Request changes and why. Note: PR titles must follow Conventional Commits (feat:, fix:, perf:, refactor:, docs:, build:, ci:, test:, chore:). -->
+<!-- Describe what this Pull Request changes and why. Please review CONTRIBUTING.md before submitting. Note: PR titles must follow Conventional Commits (feat:, fix:, perf:, refactor:, docs:, build:, ci:, test:, style:, chore:). -->
 
 ## Related Issues
 

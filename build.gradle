@@ -59,6 +59,7 @@ jar {
 
 def syncReadmeVersions = tasks.register('syncReadmeVersions') {
     def readmeFile = layout.projectDirectory.file('README.md').asFile
+    def contributingFile = layout.projectDirectory.file('CONTRIBUTING.md').asFile
     def modJsonFile = layout.projectDirectory.file('src/main/resources/fabric.mod.json').asFile
     def mcVersionVal = libs.versions.minecraft.get()
     def loaderVersionVal = libs.versions.fabric.loader.get()
@@ -77,9 +78,6 @@ def syncReadmeVersions = tasks.register('syncReadmeVersions') {
     outputs.upToDateWhen { false }
 
     doLast {
-        if (!readmeFile.exists()) {
-            return
-        }
         def minLoaderVal = '0.16.0'
         if (modJsonFile.exists()) {
             def parsed = new groovy.json.JsonSlurper().parseText(modJsonFile.getText('UTF-8'))
@@ -90,55 +88,75 @@ def syncReadmeVersions = tasks.register('syncReadmeVersions') {
             }
         }
 
-        def raw = readmeFile.getText('UTF-8')
-        def nl = raw.contains('\r\n') ? '\r\n' : '\n'
-        def normalized = raw.replace('\r\n', '\n')
-        def updated = normalized
+        if (readmeFile.exists()) {
+            def raw = readmeFile.getText('UTF-8')
+            def nl = raw.contains('\r\n') ? '\r\n' : '\n'
+            def normalized = raw.replace('\r\n', '\n')
+            def updated = normalized
 
-        def reqBlock = [
-                '<!-- requirements:start -->',
-                "1. Install **Minecraft ${mcVersionVal}** with **Fabric Loader** `${minLoaderVal}` or newer (tested against `${loaderVersionVal}`) and **Java ${javaVersionVal}** or newer.",
-                "2. Download and place **Fabric API** (`${fabricApiVersionVal}` or newer for Minecraft `${mcVersionVal}`) into your `.minecraft/mods` folder.",
-                "3. Download `${archivesNameVal}-${modVersionVal}.jar` from the [Releases page](https://github.com/BeestoXd/ChunkBase-Seed-Map/releases) and drop it into `.minecraft/mods`.",
-                "4. Launch Minecraft, join a world, and press **`B`** to open the Seed Map.",
-                '<!-- requirements:end -->'
-        ].join('\n')
+            def reqBlock = [
+                    '<!-- requirements:start -->',
+                    "1. Install **Minecraft ${mcVersionVal}** with **Fabric Loader** `${minLoaderVal}` or newer (tested against `${loaderVersionVal}`) and **Java ${javaVersionVal}** or newer.",
+                    "2. Download and place **Fabric API** (`${fabricApiVersionVal}` or newer for Minecraft `${mcVersionVal}`) into your `.minecraft/mods` folder.",
+                    "3. Download `${archivesNameVal}-${modVersionVal}.jar` from the [Releases page](https://github.com/BeestoXd/ChunkBase-Seed-Map/releases) and drop it into `.minecraft/mods`.",
+                    "4. Launch Minecraft, join a world, and press **`B`** to open the Seed Map.",
+                    '<!-- requirements:end -->'
+            ].join('\n')
 
-        updated = updated.replaceAll(/(?s)<!-- requirements:start -->.*?<!-- requirements:end -->/, java.util.regex.Matcher.quoteReplacement(reqBlock))
+            updated = updated.replaceAll(/(?s)<!-- requirements:start -->.*?<!-- requirements:end -->/, java.util.regex.Matcher.quoteReplacement(reqBlock))
 
-        def faqBlock = [
-                '<!-- faq-versions:start -->',
-                "This release targets **Minecraft ${mcVersionVal}** running on **Fabric Loader** (`>=${minLoaderVal}`, tested against `${loaderVersionVal}`) with **Fabric API** (`${fabricApiVersionVal}`) and **Java ${javaVersionVal}+**. Forge, NeoForge, and Quilt are not directly supported.",
-                '<!-- faq-versions:end -->'
-        ].join('\n')
+            def faqBlock = [
+                    '<!-- faq-versions:start -->',
+                    "This release targets **Minecraft ${mcVersionVal}** running on **Fabric Loader** (`>=${minLoaderVal}`, tested against `${loaderVersionVal}`) with **Fabric API** (`${fabricApiVersionVal}`) and **Java ${javaVersionVal}+**. Forge, NeoForge, and Quilt are not directly supported.",
+                    '<!-- faq-versions:end -->'
+            ].join('\n')
 
-        updated = updated.replaceAll(/(?s)<!-- faq-versions:start -->.*?<!-- faq-versions:end -->/, java.util.regex.Matcher.quoteReplacement(faqBlock))
+            updated = updated.replaceAll(/(?s)<!-- faq-versions:start -->.*?<!-- faq-versions:end -->/, java.util.regex.Matcher.quoteReplacement(faqBlock))
 
-        def buildBlock = [
-                '<!-- build-source:start -->',
-                "Requires **JDK ${javaVersionVal}** or newer:",
-                '',
-                '```bash',
-                './gradlew build',
-                '```',
-                '',
-                'On Windows PowerShell or Command Prompt:',
-                '',
-                '```powershell',
-                '.\\gradlew.bat build',
-                '```',
-                '',
-                "The compiled mod JAR is output to `build/libs/${archivesNameVal}-${modVersionVal}.jar`.",
-                '<!-- build-source:end -->'
-        ].join('\n')
+            def buildBlock = [
+                    '<!-- build-source:start -->',
+                    "Requires **JDK ${javaVersionVal}** or newer:",
+                    '',
+                    '```bash',
+                    './gradlew build',
+                    '```',
+                    '',
+                    'On Windows PowerShell or Command Prompt:',
+                    '',
+                    '```powershell',
+                    '.\\gradlew.bat build',
+                    '```',
+                    '',
+                    "The compiled mod JAR is output to `build/libs/${archivesNameVal}-${modVersionVal}.jar`.",
+                    '<!-- build-source:end -->'
+            ].join('\n')
 
-        updated = updated.replaceAll(/(?s)<!-- build-source:start -->.*?<!-- build-source:end -->/, java.util.regex.Matcher.quoteReplacement(buildBlock))
+            updated = updated.replaceAll(/(?s)<!-- build-source:start -->.*?<!-- build-source:end -->/, java.util.regex.Matcher.quoteReplacement(buildBlock))
 
-        updated = updated.replaceFirst(/is a client-side Fabric mod for \*\*Minecraft [^*]+\*\*/, java.util.regex.Matcher.quoteReplacement("is a client-side Fabric mod for **Minecraft ${mcVersionVal}**"))
+            updated = updated.replaceFirst(/is a client-side Fabric mod for \*\*Minecraft [^*]+\*\*/, java.util.regex.Matcher.quoteReplacement("is a client-side Fabric mod for **Minecraft ${mcVersionVal}**"))
 
-        if (updated != normalized) {
-            readmeFile.setText(updated.replace('\n', nl), 'UTF-8')
-            logger.lifecycle("Synced README.md version references (MC ${mcVersionVal}, Loader ${loaderVersionVal}, Fabric API ${fabricApiVersionVal}, Mod ${modVersionVal}, Java ${javaVersionVal}).")
+            if (updated != normalized) {
+                readmeFile.setText(updated.replace('\n', nl), 'UTF-8')
+                logger.lifecycle("Synced README.md version references (MC ${mcVersionVal}, Loader ${loaderVersionVal}, Fabric API ${fabricApiVersionVal}, Mod ${modVersionVal}, Java ${javaVersionVal}).")
+            }
+        }
+
+        if (contributingFile.exists()) {
+            def cRaw = contributingFile.getText('UTF-8')
+            def cNl = cRaw.contains('\r\n') ? '\r\n' : '\n'
+            def cNorm = cRaw.replace('\r\n', '\n')
+            def prereqBlock = [
+                    '<!-- contributing-prereqs:start -->',
+                    "- **JDK ${javaVersionVal}** or newer (Eclipse Temurin ${javaVersionVal} is used in CI).",
+                    '- **Git** for cloning and branching.',
+                    "- Target stack configured via Gradle Wrapper: **Minecraft ${mcVersionVal}**, **Fabric Loader** `${loaderVersionVal}` (minimum `>=${minLoaderVal}`), and **Fabric API** `${fabricApiVersionVal}`.",
+                    '<!-- contributing-prereqs:end -->'
+            ].join('\n')
+            def cUpdated = cNorm.replaceAll(/(?s)<!-- contributing-prereqs:start -->.*?<!-- contributing-prereqs:end -->/, java.util.regex.Matcher.quoteReplacement(prereqBlock))
+            if (cUpdated != cNorm) {
+                contributingFile.setText(cUpdated.replace('\n', cNl), 'UTF-8')
+                logger.lifecycle("Synced CONTRIBUTING.md version references.")
+            }
         }
     }
 }
