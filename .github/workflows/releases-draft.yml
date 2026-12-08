@@ -30,6 +30,8 @@ on:
 
 permissions:
   contents: write
+  issues: read
+  pull-requests: read
 
 jobs:
   draft-release:
@@ -152,18 +154,22 @@ jobs:
       - name: Generate Structured Mod Changelog Body
         id: changelog_gen
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
           VERSION: ${{ steps.info.outputs.version }}
           TAG_NAME: ${{ steps.info.outputs.tag_name }}
           SINCE_DATE: ${{ github.event.inputs.since_date }}
           SINCE_COMMIT: ${{ github.event.inputs.since_commit }}
         run: |
           python3 - << 'EOF'
-          import os, re, subprocess, sys
+          import json, os, re, subprocess, sys, urllib.error, urllib.request
+          from datetime import datetime, timezone
 
           tag_name = os.environ.get("TAG_NAME", "v1.0.0")
           since_date = os.environ.get("SINCE_DATE", "").strip()
           since_commit = os.environ.get("SINCE_COMMIT", "").strip()
-          tracked_paths = ["src/", "build.gradle", "gradle.properties", "gradle/libs.versions.toml"]
+          gh_token = os.environ.get("GH_TOKEN", "").strip()
+          repo = os.environ.get("REPO", "").strip()
 
           mc_version = ""
           if os.path.exists("gradle/libs.versions.toml"):
@@ -176,6 +182,30 @@ jobs:
               matches = re.findall(r'\b([0-9a-f]{7,40})\b', since_commit, re.IGNORECASE)
               if matches:
                   since_commit = matches[-1]
+
+          def parse_iso_dt(val):
+              if not val:
+                  return None
+              s = val.strip()
+              if s.endswith("Z"):
+                  s = s[:-1] + "+00:00"
+              try:
+                  dt = datetime.fromisoformat(s)
+                  if dt.tzinfo is None:
+                      dt = dt.replace(tzinfo=timezone.utc)
+                  return dt.astimezone(timezone.utc)
+              except ValueError:
+                  return None
+
+          def commit_iso_dt(rev):
+              r = subprocess.run(
+                  ["git", "log", "-1", "--format=%cI", rev],
+                  capture_output=True,
+                  text=True,
+              )
+              if r.returncode == 0 and r.stdout.strip():
+                  return parse_iso_dt(r.stdout.strip())
+              return None
 
           def find_previous_official_tag():
               for extra_args in (["--merged", "HEAD"], []):
@@ -193,33 +223,213 @@ jobs:
                       return prev_official[-1]
               return ""
 
+          range_args = []
+          baseline_dt = None
           if since_date:
-              cmd = ["git", "log", "--no-merges", "--pretty=format:%an\t%s", f"--since={since_date}", "--"] + tracked_paths
+              range_args = [f"--since={since_date}"]
+              baseline_dt = parse_iso_dt(since_date)
+              if baseline_dt is None:
+                  first_res = subprocess.run(
+                      ["git", "log", f"--since={since_date}", "--reverse", "--format=%cI"],
+                      capture_output=True,
+                      text=True,
+                  )
+                  first_lines = [l.strip() for l in first_res.stdout.splitlines() if l.strip()]
+                  if first_lines:
+                      baseline_dt = parse_iso_dt(first_lines[0])
           elif since_commit:
-              cmd = ["git", "log", "--no-merges", "--pretty=format:%an\t%s", f"{since_commit}..HEAD", "--"] + tracked_paths
+              range_args = [f"{since_commit}..HEAD"]
+              baseline_dt = commit_iso_dt(since_commit)
           else:
               prev_tag = find_previous_official_tag()
               if prev_tag:
-                  cmd = ["git", "log", "--no-merges", "--pretty=format:%an\t%s", f"{prev_tag}..HEAD", "--"] + tracked_paths
+                  range_args = [f"{prev_tag}..HEAD"]
+                  baseline_dt = commit_iso_dt(prev_tag)
               else:
-                  cmd = ["git", "log", "--no-merges", "--pretty=format:%an\t%s", "--"] + tracked_paths
+                  root_res = subprocess.run(
+                      ["git", "rev-list", "--max-parents=0", "HEAD"],
+                      capture_output=True,
+                      text=True,
+                  )
+                  roots = [l.strip() for l in root_res.stdout.splitlines() if l.strip()]
+                  if roots:
+                      baseline_dt = commit_iso_dt(roots[0])
 
-          res = subprocess.run(cmd, capture_output=True, text=True)
+          def is_mod_system_file(path):
+              p = path.replace("\\", "/").strip()
+              if not p.startswith("src/main/"):
+                  return False
+              lower = p.lower()
+              if lower.endswith((".md", ".markdown", ".txt", ".rst", ".gitignore")):
+                  return False
+              if lower.startswith("src/main/java/") and lower.endswith(".java"):
+                  return True
+              if lower in {"src/main/resources/fabric.mod.json", "src/main/resources/seedbase.mixins.json"}:
+                  return True
+              if lower.startswith("src/main/resources/") and lower.endswith(".accesswidener"):
+                  return True
+              if lower.startswith(("src/main/resources/assets/", "src/main/resources/data/")):
+                  return True
+              return False
+
+          def commit_changed_files(sha):
+              r = subprocess.run(
+                  ["git", "diff-tree", "--no-commit-id", "--name-only", "-r", "--root", "-m", sha],
+                  capture_output=True,
+                  text=True,
+              )
+              if r.returncode != 0:
+                  return []
+              return [l.strip() for l in r.stdout.splitlines() if l.strip()]
+
+          RECORD_SEP = "\x1e"
+          FIELD_SEP = "\x1f"
+          log_cmd = (
+              ["git", "log"]
+              + range_args
+              + [f"--pretty=format:{RECORD_SEP}%H{FIELD_SEP}%P{FIELD_SEP}%an{FIELD_SEP}%s{FIELD_SEP}%b", "--", "src/main/"]
+          )
+          res = subprocess.run(log_cmd, capture_output=True, text=True)
           if res.returncode != 0:
               print(f"::error::Failed to query git log: {res.stderr.strip()}")
               sys.exit(1)
 
-          raw_entries = [line.strip() for line in res.stdout.splitlines() if line.strip()]
+          commits_in_src_main = []
+          merges_in_src_main = []
+          for raw_rec in res.stdout.split(RECORD_SEP):
+              rec = raw_rec.strip("\r\n")
+              if not rec.strip():
+                  continue
+              parts = rec.split(FIELD_SEP, 4)
+              if len(parts) < 5:
+                  continue
+              sha, parents, author, subject, body = parts
+              files = commit_changed_files(sha.strip())
+              if not any(is_mod_system_file(f) for f in files):
+                  continue
+              parent_list = parents.strip().split()
+              if len(parent_list) > 1:
+                  merges_in_src_main.append((sha.strip(), parent_list, subject.strip(), body.strip()))
+              else:
+                  commits_in_src_main.append((sha.strip(), author.strip(), subject.strip(), body.strip()))
 
-          added_items = []
-          fixed_items = []
-          changed_items = []
+          real_issues = {}
+          pull_requests = {}
+
+          def gh_get_json(url):
+              if not gh_token or not repo:
+                  return None
+              headers = {
+                  "Accept": "application/vnd.github+json",
+                  "Authorization": f"Bearer {gh_token}",
+                  "X-GitHub-Api-Version": "2022-11-28",
+                  "User-Agent": "SeedBase-Changelog-Generator",
+              }
+              req = urllib.request.Request(url, headers=headers)
+              try:
+                  with urllib.request.urlopen(req, timeout=15) as resp:
+                      return json.loads(resp.read().decode("utf-8"))
+              except Exception:
+                  return None
+
+          if gh_token and repo:
+              for page in (1, 2):
+                  items = gh_get_json(
+                      f"https://api.github.com/repos/{repo}/issues?state=all&per_page=100&sort=updated&direction=desc&page={page}"
+                  )
+                  if not isinstance(items, list) or not items:
+                      break
+                  for it in items:
+                      num = it.get("number")
+                      if not isinstance(num, int):
+                          continue
+                      if "pull_request" in it:
+                          pull_requests[num] = it
+                      else:
+                          real_issues[num] = it
+                  if len(items) < 100:
+                      break
+
+          def ensure_number_loaded(num):
+              if num in real_issues or num in pull_requests:
+                  return
+              data = gh_get_json(f"https://api.github.com/repos/{repo}/issues/{num}")
+              if isinstance(data, dict) and isinstance(data.get("number"), int):
+                  if "pull_request" in data:
+                      pull_requests[num] = data
+                  else:
+                      real_issues[num] = data
+
+          def extract_issue_nums_from_text(text, follow_prs=True):
+              if not text:
+                  return []
+              found = []
+              for m in re.finditer(r'(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)', text, re.IGNORECASE):
+                  found.append(int(m.group(1)))
+              for m in re.finditer(r'/issues/(\d+)\b', text, re.IGNORECASE):
+                  found.append(int(m.group(1)))
+              for m in re.finditer(r'(?<![/\w])#(\d+)\b', text):
+                  found.append(int(m.group(1)))
+
+              resolved_issues = []
+              for num in dict.fromkeys(found):
+                  ensure_number_loaded(num)
+                  if num in real_issues:
+                      resolved_issues.append(num)
+                  elif num in pull_requests:
+                      if follow_prs:
+                          pr_body = pull_requests[num].get("body") or ""
+                          nested = extract_issue_nums_from_text(pr_body, follow_prs=False)
+                          for n in nested:
+                              if n in real_issues:
+                                  resolved_issues.append(n)
+                  elif not (gh_token and repo):
+                      resolved_issues.append(num)
+              return list(dict.fromkeys(resolved_issues))
+
+          merge_referenced_issues = set()
+          pr_issues_by_sha = {}
+          pr_owner_by_sha = {}
+          for _m_sha, parent_list, m_subject, m_body in merges_in_src_main:
+              m_text = f"{m_subject}\n{m_body}"
+              m_issues = extract_issue_nums_from_text(m_text)
+              for inum in m_issues:
+                  merge_referenced_issues.add(inum)
+
+              pr_num = None
+              pr_match = re.match(r'^Merge pull request #(\d+)\b', m_subject, re.IGNORECASE)
+              if pr_match:
+                  cand = int(pr_match.group(1))
+                  ensure_number_loaded(cand)
+                  if cand in pull_requests:
+                      pr_num = cand
+
+              if len(parent_list) >= 2:
+                  rev_res = subprocess.run(
+                      ["git", "rev-list", f"{parent_list[0]}..{parent_list[1]}"],
+                      capture_output=True,
+                      text=True,
+                  )
+                  if rev_res.returncode == 0:
+                      for c_sha in rev_res.stdout.splitlines():
+                          c_sha = c_sha.strip()
+                          if not c_sha:
+                              continue
+                          if m_issues:
+                              pr_issues_by_sha.setdefault(c_sha, []).extend(m_issues)
+                          if pr_num is not None and c_sha not in pr_owner_by_sha:
+                              pr_owner_by_sha[c_sha] = pr_num
 
           ignored_authors = {"dependabot[bot]", "github-actions[bot]"}
           excluded_types = {"ci", "docs", "chore", "test", "style"}
           excluded_scopes = {
-              "ci", "deps", "deps-dev", "readme", "docs", "github",
-              "workflow", "workflows", "dependabot", "changelog",
+              "ci", "deps", "deps-dev", "readme", "docs", "doc", "wiki", "md", "markdown",
+              "github", "workflow", "workflows", "dependabot", "changelog", "license",
+              "contributing", "gitignore",
+          }
+          excluded_issue_labels = {
+              "documentation", "docs", "invalid", "wontfix", "duplicate",
+              "question", "status: needs-info",
           }
           ignored_phrases = [
               "initial commit",
@@ -236,34 +446,93 @@ jobs:
               re.IGNORECASE,
           )
 
+          def is_non_mod_description(text):
+              t = text.strip().lower()
+              if not t:
+                  return True
+              if any(p in t for p in ignored_phrases):
+                  return True
+              if re.search(r'\b[\w./-]+\.(md|markdown)\b', t):
+                  return True
+              if re.search(
+                  r'\b(readme|contributing|changelog|pull_request_template|issue_template|gitignore|\.gitignore|github actions|dependabot)\b',
+                  t,
+              ):
+                  return True
+              return False
+
           def clean_description(desc):
+              desc = re.sub(r'^\[[^\]]+\]\s*:?\s*', '', desc)
               desc = re.sub(r'^\*\*[^*]+\*\*:\s*', '', desc)
               desc = re.sub(r'^\*\*[^*]+\*\*\s*', '', desc)
               desc = re.sub(r'^[a-z]+(?:\([^)]*\))*!?\s*:\s*', '', desc, flags=re.IGNORECASE)
+              desc = re.sub(r'\s*,?\s*CI workflows,\s*Dependabot,\s*and issue templates\b', '', desc, flags=re.IGNORECASE)
               desc = re.sub(r'\s*\(\s*#\d+(?:\s*,\s*#\d+)*\s*\)\s*$', '', desc)
               desc = desc.strip()
               if desc:
                   desc = desc[0].upper() + desc[1:]
               return desc
 
-          for entry in raw_entries:
-              if "\t" in entry:
-                  author, commit = entry.split("\t", 1)
+          def classify_issue(issue_obj):
+              labels = {lbl.get("name", "").strip().lower() for lbl in issue_obj.get("labels", []) if isinstance(lbl, dict)}
+              if labels & excluded_issue_labels:
+                  return "exclude"
+              if issue_obj.get("state_reason") == "not_planned":
+                  return "exclude"
+              raw_title = (issue_obj.get("title") or "").strip()
+              cleaned_title = clean_description(raw_title)
+              if is_non_mod_description(cleaned_title):
+                  return "exclude"
+              lower_title = raw_title.lower()
+              if "enhancement" in labels or "feature" in labels or lower_title.startswith("[feature]"):
+                  return "added"
+              if "performance" in labels or lower_title.startswith("[perf]"):
+                  return "changed"
+              if "bug" in labels or "locator-accuracy" in labels or lower_title.startswith(("[bug]", "[locator]")):
+                  return "fixed"
+              return ""
+
+          STOPWORDS = {
+              "add", "added", "fix", "fixed", "fixes", "update", "updated", "improve", "improved",
+              "the", "and", "for", "with", "from", "into", "when", "that", "this", "mod", "seedbase",
+              "support", "exact", "feature", "bug", "issue", "system",
+          }
+
+          def token_set(text):
+              words = re.findall(r'[a-z0-9]{3,}', text.lower())
+              return {w for w in words if w not in STOPWORDS}
+
+          entries = []
+          covered_issues = set()
+          covered_prs = set()
+
+          for sha, author, subject, body in commits_in_src_main:
+              if author.lower() in ignored_authors:
+                  continue
+
+              owner_pr = pr_owner_by_sha.get(sha)
+              if owner_pr is not None:
+                  if owner_pr in covered_prs:
+                      continue
+                  covered_prs.add(owner_pr)
+                  pr_obj = pull_requests[owner_pr]
+                  pr_user = ((pr_obj.get("user") or {}).get("login") or "").lower()
+                  if pr_user in ignored_authors:
+                      continue
+                  pr_cat = classify_issue(pr_obj)
+                  if pr_cat == "exclude":
+                      continue
+                  effective_subject = (pr_obj.get("title") or subject).strip()
+                  effective_body = f"{pr_obj.get('body') or ''}\n{body}"
               else:
-                  author, commit = "", entry
+                  effective_subject = subject
+                  effective_body = body
 
-              if author.strip().lower() in ignored_authors:
+              subject_lower = effective_subject.lower()
+              if re.match(r'^merge\b', subject_lower):
                   continue
 
-              commit = commit.strip()
-              commit_lower = commit.lower()
-
-              if re.match(r'^merge\b', commit_lower):
-                  continue
-              if any(phrase in commit_lower for phrase in ignored_phrases):
-                  continue
-
-              conv_match = conv_re.match(commit)
+              conv_match = conv_re.match(effective_subject)
               commit_type = ""
               if conv_match:
                   commit_type = conv_match.group("type").lower()
@@ -278,29 +547,140 @@ jobs:
                   if scopes & excluded_scopes:
                       continue
 
-              cleaned = clean_description(commit)
-              if not cleaned:
+              cleaned = clean_description(effective_subject)
+              if is_non_mod_description(cleaned):
                   continue
 
-              if commit_type == "feat":
-                  added_items.append(cleaned)
-              elif commit_type == "fix":
-                  fixed_items.append(cleaned)
-              elif commit_type in {"perf", "refactor", "build"}:
-                  changed_items.append(cleaned)
-              elif re.match(r'^(add|added|new|implement|introduce)\b', commit, re.IGNORECASE):
-                  added_items.append(cleaned)
-              elif re.match(r'^(fix|fixing|fixed|resolve|resolved|prevent|correct)\b', commit, re.IGNORECASE):
-                  fixed_items.append(cleaned)
-              elif re.match(r'^(perf|optimize|optimizing|normalize|normalizing|update|updating|refactor|improved|improve)\b', commit, re.IGNORECASE):
-                  changed_items.append(cleaned)
-              else:
-                  if re.search(r'\b(fix|fixed|bug)\b', commit_lower):
-                      fixed_items.append(cleaned)
-                  elif re.search(r'\b(add|added|feature)\b', commit_lower):
-                      added_items.append(cleaned)
+              linked_issues = list(
+                  dict.fromkeys(
+                      extract_issue_nums_from_text(f"{effective_subject}\n{effective_body}")
+                      + pr_issues_by_sha.get(sha, [])
+                  )
+              )
+              valid_issues = []
+              issue_category = ""
+              excluded_by_issue = False
+              for inum in linked_issues:
+                  if inum in real_issues:
+                      icat = classify_issue(real_issues[inum])
+                      if icat == "exclude":
+                          excluded_by_issue = True
+                          break
+                      valid_issues.append(inum)
+                      if not issue_category and icat:
+                          issue_category = icat
                   else:
-                      changed_items.append(cleaned)
+                      valid_issues.append(inum)
+
+              if excluded_by_issue and len(linked_issues) == 1:
+                  continue
+
+              if valid_issues and all(i in covered_issues for i in valid_issues):
+                  continue
+              for i in valid_issues:
+                  covered_issues.add(i)
+
+              if issue_category:
+                  category = issue_category
+              elif owner_pr is not None and classify_issue(pull_requests[owner_pr]) in {"added", "fixed", "changed"}:
+                  category = classify_issue(pull_requests[owner_pr])
+              elif commit_type == "feat":
+                  category = "added"
+              elif commit_type == "fix":
+                  category = "fixed"
+              elif commit_type in {"perf", "refactor", "build"}:
+                  category = "changed"
+              elif re.match(r'^(add|added|new|implement|introduce)\b', cleaned, re.IGNORECASE):
+                  category = "added"
+              elif re.match(r'^(fix|fixing|fixed|resolve|resolved|prevent|correct)\b', cleaned, re.IGNORECASE):
+                  category = "fixed"
+              elif re.match(r'^(perf|optimize|optimizing|normalize|normalizing|update|updating|refactor|improved|improve)\b', cleaned, re.IGNORECASE):
+                  category = "changed"
+              elif re.search(r'\b(fix|fixed|bug|crash)\b', subject_lower):
+                  category = "fixed"
+              elif re.search(r'\b(add|added|feature|locator)\b', subject_lower):
+                  category = "added"
+              else:
+                  category = "changed"
+
+              entries.append({
+                  "text": cleaned,
+                  "category": category,
+                  "issues": valid_issues,
+                  "tokens": token_set(cleaned),
+              })
+
+          has_mod_changes = len(commits_in_src_main) > 0 or len(merges_in_src_main) > 0
+          if has_mod_changes and real_issues:
+              candidate_issue_nums = []
+              for inum in sorted(real_issues.keys(), reverse=True):
+                  iss = real_issues[inum]
+                  icat = classify_issue(iss)
+                  if icat == "exclude":
+                      continue
+                  labels = {lbl.get("name", "").strip().lower() for lbl in iss.get("labels", []) if isinstance(lbl, dict)}
+                  is_referenced = inum in merge_referenced_issues
+                  is_completed_in_window = False
+                  if baseline_dt is not None:
+                      closed_dt = parse_iso_dt(iss.get("closed_at") or "")
+                      updated_dt = parse_iso_dt(iss.get("updated_at") or "")
+                      if iss.get("state") == "closed" and iss.get("state_reason") in (None, "completed"):
+                          if closed_dt and closed_dt > baseline_dt:
+                              is_completed_in_window = True
+                      elif "fixed" in labels:
+                          if updated_dt and updated_dt > baseline_dt:
+                              is_completed_in_window = True
+                  if is_referenced or is_completed_in_window:
+                      candidate_issue_nums.append(inum)
+
+              for inum in candidate_issue_nums:
+                  if inum in covered_issues:
+                      continue
+                  iss = real_issues[inum]
+                  icat = classify_issue(iss) or "changed"
+                  ititle = clean_description(iss.get("title") or "")
+                  if not ititle or is_non_mod_description(ititle):
+                      continue
+                  itokens = token_set(ititle)
+
+                  matched_existing = False
+                  if itokens:
+                      for ent in entries:
+                          if not ent["issues"] and ent["tokens"]:
+                              shared = ent["tokens"] & itokens
+                              overlap = len(shared) / min(len(ent["tokens"]), len(itokens))
+                              if len(shared) >= 2 and overlap >= 0.5:
+                                  ent["issues"].append(inum)
+                                  if icat in {"added", "fixed", "changed"}:
+                                      ent["category"] = icat
+                                  covered_issues.add(inum)
+                                  matched_existing = True
+                                  break
+                  if not matched_existing:
+                      covered_issues.add(inum)
+                      entries.append({
+                          "text": ititle,
+                          "category": icat,
+                          "issues": [inum],
+                          "tokens": itokens,
+                      })
+
+          added_items = []
+          fixed_items = []
+          changed_items = []
+
+          for ent in entries:
+              suffix = ""
+              if ent["issues"]:
+                  refs = ", ".join(f"#{i}" for i in dict.fromkeys(ent["issues"]))
+                  suffix = f" ({refs})"
+              bullet = f"{ent['text']}{suffix}"
+              if ent["category"] == "added":
+                  added_items.append(bullet)
+              elif ent["category"] == "fixed":
+                  fixed_items.append(bullet)
+              else:
+                  changed_items.append(bullet)
 
           changelog_sections = []
           if added_items:
