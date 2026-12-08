@@ -59,7 +59,7 @@ Watch the full in-game demonstration on YouTube: [https://www.youtube.com/watch?
 <!-- requirements:start -->
 1. Install **Minecraft 26.3** with **Fabric Loader** `0.16.0` or newer (tested against `0.20.1`) and **Java 25** or newer.
 2. Download and place **Fabric API** (`0.169.0+26.3` or newer for Minecraft `26.3`) into your `.minecraft/mods` folder.
-3. Download `seedbase-1.0.0.jar` from the [Releases page](https://github.com/BeestoXd/ChunkBase-Seed-Map/releases) and drop it into `.minecraft/mods`.
+3. Download `seedbase-1.0.1.jar` from the [Releases page](https://github.com/BeestoXd/ChunkBase-Seed-Map/releases) and drop it into `.minecraft/mods`.
 4. Launch Minecraft, join a world, and press **`B`** to open the Seed Map.
 <!-- requirements:end -->
 
@@ -161,7 +161,7 @@ On Windows PowerShell or Command Prompt:
 .\gradlew.bat build
 ```
 
-The compiled mod JAR is output to `build/libs/seedbase-1.0.0.jar`.
+The compiled mod JAR is output to `build/libs/seedbase-1.0.1.jar`.
 <!-- build-source:end -->
 
 ---
