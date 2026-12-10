@@ -1,7 +1,7 @@
 [versions]
 minecraft = "26.3"
 fabric-loader = "0.20.1"
-fabric-api = "0.169.0+26.3"
+fabric-api = "0.169.2+"
 
 [libraries]
 minecraft = { module = "com.mojang:minecraft", version.ref = "minecraft" }
