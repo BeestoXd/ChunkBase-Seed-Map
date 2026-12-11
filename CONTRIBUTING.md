@@ -162,12 +162,12 @@ Version numbers in `README.md` (`<!-- requirements:start -->`, `<!-- faq-version
 
 ## Submitting a Pull Request
 
-1. Create a descriptive branch from `main` (for example `fix/ruined-portal-nether-y` or `feat/igloo-basement-variant`).
+1. Create a descriptive branch from `26.4` (for example `fix/ruined-portal-nether-y` or `feat/igloo-basement-variant`).
 2. Verify your changes before opening the PR:
    - Run `./gradlew clean test --no-daemon` and `./gradlew build --no-daemon` on JDK 25 with zero errors.
    - For locator changes, verify coordinates across multiple seeds and negative/positive quadrants in a fresh vanilla Minecraft `26.4` world (using `/locate` or visiting the coordinates in-game).
    - For GUI or HUD changes, test both Singleplayer and Multiplayer states and attach screenshots.
-3. Open a Pull Request targeting `main` and complete all sections of [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md).
+3. Open a Pull Request targeting `26.4` and complete all sections of [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md).
 4. Ensure all four automated jobs in **Pull Request Verification** (`pr-checks.yml`) pass:
    - `Validate PR Title` verifies your PR title follows Conventional Commits.
    - `Validate PR Description` verifies the PR body explains the change clearly (minimum length check).

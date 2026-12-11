@@ -3,7 +3,7 @@ name: Build Jar
 on:
   push:
     branches:
-      - main
+      - '26.4'
     paths:
       - 'src/**'
       - 'build.gradle'
@@ -17,7 +17,7 @@ on:
 permissions:
   contents: write
 
-# Cancel older in-flight main builds so rapid merges cannot overwrite a newer vX.Y.Z-pre tag.
+# Cancel older in-flight 26.4 builds so rapid merges cannot overwrite a newer vX.Y.Z-pre tag.
 concurrency:
   group: build-nightly-${{ github.ref }}
   cancel-in-progress: true
@@ -44,16 +44,16 @@ jobs:
         run: ./gradlew clean build --no-daemon
 
       - name: Sync README Version Updates
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/26.4'
         run: |
           if ! git diff --quiet README.md CONTRIBUTING.md; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add README.md CONTRIBUTING.md
             git commit -m "docs(readme): sync Requirements & Installation versions"
-            git fetch origin main
-            git rebase origin/main
-            git push origin HEAD:refs/heads/main
+            git fetch origin 26.4
+            git rebase origin/26.4
+            git push origin HEAD:refs/heads/26.4
           fi
 
       - name: Get Project Version
@@ -75,20 +75,20 @@ jobs:
           if-no-files-found: error
 
       - name: Update Nightly Tag
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/26.4'
         run: |
           git tag -f "v${{ steps.metadata.outputs.version }}-pre"
           git push -f origin "v${{ steps.metadata.outputs.version }}-pre"
 
       - name: Release Nightly Build
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/26.4'
         uses: softprops/action-gh-release@v3
         with:
           tag_name: "v${{ steps.metadata.outputs.version }}-pre"
           name: "SeedBase v${{ steps.metadata.outputs.version }}-pre (nightly)"
           body: |
             ### SeedBase v${{ steps.metadata.outputs.version }}-pre
-            Automated pre-release build generated from the latest changes on `main`.
+            Automated pre-release build generated from the latest changes on `26.4`.
 
             - Commit: ${{ steps.metadata.outputs.commit_sha }}
             - Branch: ${{ github.ref_name }}
