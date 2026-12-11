@@ -12,7 +12,7 @@
 
 - Runs entirely on the client (`environment: client`), working in Singleplayer and on vanilla or modded Multiplayer servers when you know the world seed.
 - Renders full-color biome maps and 35 toggleable features across all three dimensions:
-  - Overworld: Village (biome variants), Abandoned Camp, Trial Chamber, Trail Ruins, Stronghold, Ancient City, Slime Chunk, Pillager Outpost, Woodland Mansion, Dungeon (Zombie, Skeleton, and Spider spawners), Buried Treasure, Ruined Portal, Desert Temple, Cave, Mineshaft, Ocean Monument, Lava Pool, Iron Vein, Copper Vein, Amethyst Geode, Ravine, Jungle Temple, Fossil, Shipwreck, Witch Hut, Ocean Ruin, Igloo, Enchanted Golden Apple chests, and Desert Well.
+  - Overworld: Village (biome variants), Abandoned Camp, Trial Chamber, Trail Ruins, Stronghold, Ancient City, Slime Chunk, Pillager Outpost, Woodland Mansion, Dungeon (Zombie, Skeleton, and Spider spawners), Buried Treasure, Ruined Portal, Desert Temple, Cave, Mineshaft, Ocean Monument, Lava Pool, Iron Vein, Copper Vein, Amethyst Geode, Ravine, Jungle Temple, Fossil, Shipwreck, Witch Hut, Ocean Ruin, Igloo, Enchanted Golden Apple chests, Desert Well, Ice Caves (the underground biome), and Ice Crevasse.
   - Nether: Nether Fortress, Bastion Remnant, Ruined Portal, and Nether Fossil.
   - The End: End City (`with ship` and `without ship` distinct icons) and outer-island End Gateway.
 - Places 3D in-world waypoint markers with real-time distance readouts and a top-left live Minimap HUD showing cardinal directions, coordinates, current biome, and tracked targets.
@@ -98,7 +98,7 @@ This release targets **Minecraft 26.4** running on **Fabric Loader** (`>=0.16.0`
 <!-- faq-versions:end -->
 
 ### Why do some structures stay hidden until I zoom in?
-High-density features such as Dungeons, Iron and Copper Veins, Mineshafts, Caves, Ravines, Lava Pools, Fossils, Amethyst Geodes, and Slime Chunks can have hundreds or thousands of markers in a single zoomed-out view. To keep map rendering responsive and prevent icon clutter, features unlock across zoom area tiers (`2,500` chunks for micro features, `40,000` chunks for dense underground features, and `786,432` chunks for regional structures). Scroll the mouse wheel to zoom in, or click the zoom hint banner at the top of the map to jump straight to the required zoom level.
+High-density features such as Dungeons, Iron and Copper Veins, Mineshafts, Caves, Ravines, Lava Pools, Fossils, Amethyst Geodes, Ice Caves, Ice Crevasses, and Slime Chunks can have hundreds or thousands of markers in a single zoomed-out view. To keep map rendering responsive and prevent icon clutter, features unlock across zoom area tiers (`2,500` chunks for micro features, `40,000` chunks for dense underground features, and `786,432` chunks for regional structures). Scroll the mouse wheel to zoom in, or click the zoom hint banner at the top of the map to jump straight to the required zoom level.
 
 ### Why doesn't the map rescan from scratch every time I reopen it?
 Every scanned area across Overworld, Nether, and The End is written to a persistent sector cache on disk (`64x64` chunks per sector file). Closing and reopening the map, switching dimensions, or restarting the game reloads cached structures directly from disk. You can also click **`Scanned Seeds`** in the map screen to inspect cached structure counts per dimension and switch back to any previously scanned seed.

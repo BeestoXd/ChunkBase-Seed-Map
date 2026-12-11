@@ -48,6 +48,8 @@ class FeatureAndCacheParity264Test {
             StructureType.COPPER_VEIN,
             StructureType.CAVE,
             StructureType.RAVINE,
+            StructureType.ICE_CAVES,
+            StructureType.ICE_CREVASSE,
             StructureType.AMETHYST_GEODE,
             StructureType.FOSSIL,
             StructureType.DESERT_WELL,
@@ -63,12 +65,12 @@ class FeatureAndCacheParity264Test {
     }
 
     @Test
-    void testSuiteCoversAll36StructureTypeEntries() {
+    void testSuiteCoversAll38StructureTypeEntries() {
         EnumSet<StructureType> allTested = EnumSet.noneOf(StructureType.class);
         allTested.addAll(StructureSetParity264Test.VERIFIED_STRUCTURE_SET_TYPES);
         allTested.addAll(VERIFIED_FEATURE_TYPES);
 
-        assertEquals(36, StructureType.values().length);
+        assertEquals(38, StructureType.values().length);
         assertEquals(EnumSet.allOf(StructureType.class), allTested);
 
         for (StructureType type : StructureType.values()) {

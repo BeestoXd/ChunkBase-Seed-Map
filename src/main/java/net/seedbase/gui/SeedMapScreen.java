@@ -655,9 +655,9 @@ public class SeedMapScreen extends Screen {
         return switch (type) {
             case BIOME, MANSION, STRONGHOLD, GOLDEN_APPLE -> Long.MAX_VALUE;
             case SLIME_CHUNK -> 32_768L;
-            case DUNGEON, IRON_VEIN, COPPER_VEIN -> MICRO_FEATURE_MAX_CHUNKS;
+            case DUNGEON, IRON_VEIN, COPPER_VEIN, ICE_CREVASSE -> MICRO_FEATURE_MAX_CHUNKS;
             case MINESHAFT, AMETHYST_GEODE, FOSSIL, NETHER_FOSSIL,
-                 CAVE, RAVINE, LAVA_POOL -> DENSE_FEATURE_MAX_CHUNKS;
+                 CAVE, RAVINE, LAVA_POOL, ICE_CAVES -> DENSE_FEATURE_MAX_CHUNKS;
             default -> REGIONAL_FEATURE_MAX_CHUNKS;
         };
     }

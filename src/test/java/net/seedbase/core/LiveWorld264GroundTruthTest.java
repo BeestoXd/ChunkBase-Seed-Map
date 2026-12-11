@@ -33,6 +33,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -281,6 +282,8 @@ class LiveWorld264GroundTruthTest {
         World nether = new World(dims.resolve("the_nether"));
         World end = new World(dims.resolve("the_end"));
 
+        boolean iceOnly = System.getenv("SEEDBASE_LIVE_ICE_ONLY") != null;
+        if (!iceOnly) {
         verifyStatus(ow, OW, "overworld");
         verifyStatus(nether, NETHER, "the_nether");
         verifyStatus(end, END, "the_end");
@@ -321,6 +324,18 @@ class LiveWorld264GroundTruthTest {
                         compareEndGateways(end, eval);
                     }
                 }
+            }
+        }
+
+        }
+
+        String ice = System.getenv("SEEDBASE_LIVE_ICE");
+        if (ice != null && !ice.isBlank()) {
+            for (String spec : ice.split(";")) {
+                String[] f = spec.trim().split(",");
+                Area gen = new Area(Integer.parseInt(f[0]), Integer.parseInt(f[1]), Integer.parseInt(f[2]), Integer.parseInt(f[3]));
+                out("\n===== ICE AREA " + gen + " =====");
+                compareIceCaves(ow, gen);
             }
         }
 
@@ -398,7 +413,7 @@ class LiveWorld264GroundTruthTest {
             if (t.getDimension() != dim) continue;
             switch (t) {
                 case BIOME, SLIME_CHUNK, IRON_VEIN, COPPER_VEIN, DUNGEON, GOLDEN_APPLE, RAVINE, CAVE,
-                     AMETHYST_GEODE, FOSSIL, DESERT_WELL, LAVA_POOL, END_GATEWAY -> {
+                     AMETHYST_GEODE, FOSSIL, DESERT_WELL, LAVA_POOL, END_GATEWAY, ICE_CAVES, ICE_CREVASSE -> {
                 }
                 default -> list.add(t);
             }
@@ -721,6 +736,117 @@ class LiveWorld264GroundTruthTest {
         out(String.format("[biome %s] y=%d quart columns=%d: mod==real %d, vanillaNoise==real %d, mod==vanillaNoise %d; "
                         + "per-block (%d): real==mod %d, real==vanillaNoise(quart) %d, real==BiomeManager.getBiome %d; diffs=%s",
                 dim, y, total, modVsRealQuart, noiseVsRealQuart, modVsNoise, perBlock, perBlockMod, perBlockNoise, perBlockZoom, diffs));
+    }
+
+
+    // ---------------------------------------------------------------- ice caves and crevasses
+
+    static void compareIceCaves(World w, Area gen) {
+        Area eval = gen.shrink(2);
+        verifyStatus(w, eval, "ice");
+
+        // Ice Caves: one pin per 4x4-chunk cell; every pin must stand in a block whose stored biome is
+        // ice_caves, and every cell whose real chunks hold ice_caves between Y -60 and 255 needs a pin.
+        int c = IceCaveLocator.CELL_CHUNKS;
+        int cellMinX = Math.floorDiv(eval.minCx + c - 1, c), cellMaxX = Math.floorDiv(eval.maxCx + 1, c) - 1;
+        int cellMinZ = Math.floorDiv(eval.minCz + c - 1, c), cellMaxZ = Math.floorDiv(eval.maxCz + 1, c) - 1;
+        List<StructureLocation> cavePins = IceCaveLocator.findIceCavesInRegion(
+                SEED, cellMinX * c, cellMinZ * c, cellMaxX * c + c - 1, cellMaxZ * c + c - 1, () -> false);
+        Map<Long, StructureLocation> pinByCell = new HashMap<>();
+        int pinsInIce = 0;
+        for (StructureLocation l : cavePins) {
+            pinByCell.put((((long) Math.floorDiv(l.chunkX(), c)) << 32) ^ (Math.floorDiv(l.chunkZ(), c) & 0xFFFFFFFFL), l);
+            String b = w.biomeAt(l.blockX(), l.blockY(), l.blockZ());
+            if ("minecraft:ice_caves".equals(b)) {
+                pinsInIce++;
+            } else {
+                issue("ICE_CAVES", "pin " + l.blockX() + "," + l.blockY() + "," + l.blockZ() + " stands in " + b);
+            }
+        }
+        int realCells = 0, matchedCells = 0;
+        for (int gx = cellMinX; gx <= cellMaxX; gx++) {
+            for (int gz = cellMinZ; gz <= cellMaxZ; gz++) {
+                boolean real = false;
+                for (int cx = gx * c; cx < gx * c + c && !real; cx++) {
+                    for (int cz = gz * c; cz < gz * c + c && !real; cz++) {
+                        Chunk ch = w.chunk(cx, cz);
+                        if (ch == null) continue;
+                        for (var e : ch.sections.entrySet()) {
+                            if (e.getKey() < -4 || e.getKey() > 15 || e.getValue().biomePalette == null) continue;
+                            if (Arrays.asList(e.getValue().biomePalette).contains("minecraft:ice_caves")) {
+                                real = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                boolean mod = pinByCell.containsKey((((long) gx) << 32) ^ (gz & 0xFFFFFFFFL));
+                if (real) realCells++;
+                if (real && mod) matchedCells++;
+                if (real != mod) {
+                    issue("ICE_CAVES", "cell " + gx + "," + gz + " real=" + real + " mod=" + mod);
+                }
+            }
+        }
+        counts("ICE_CAVES", realCells, pinByCell.size(), Math.min(matchedCells, pinsInIce));
+        out(String.format("[ice_caves] cells real=%d mod=%d matched=%d pinsInIceCavesBiome=%d/%d",
+                realCells, pinByCell.size(), matchedCells, pinsInIce, cavePins.size()));
+
+        // Ice Crevasse: real brittle ice clusters vs mod origins (each origin column is capped with brittle ice).
+        Set<P> brittle = new HashSet<>();
+        for (int cx = eval.minCx; cx <= eval.maxCx; cx++) {
+            for (int cz = eval.minCz; cz <= eval.maxCz; cz++) {
+                Chunk ch = w.chunk(cx, cz);
+                if (ch == null) continue;
+                for (var e : ch.sections.entrySet()) {
+                    Section sec = e.getValue();
+                    if (!Arrays.asList(sec.palette).contains("minecraft:brittle_ice")) continue;
+                    for (int ly = 0; ly < 16; ly++)
+                        for (int lz = 0; lz < 16; lz++)
+                            for (int lx = 0; lx < 16; lx++)
+                                if (sec.block(lx, ly, lz).equals("minecraft:brittle_ice"))
+                                    brittle.add(new P(cx * 16 + lx, e.getKey() * 16 + ly, cz * 16 + lz));
+                }
+            }
+        }
+        long t0 = System.nanoTime();
+        List<StructureLocation> crev = IceCaveLocator.findCrevassesInRegion(SEED, eval.minCx, eval.minCz, eval.maxCx, eval.maxCz, () -> false);
+        double ms = (System.nanoTime() - t0) / 1e6;
+        List<Cluster> clusters = cluster(brittle, 1);
+        Area inner = eval.shrink(1);
+        int real = 0, matchedReal = 0;
+        for (Cluster cl : clusters) {
+            P ce = cl.center();
+            if (!inner.containsBlock(ce.x(), ce.z())) continue;
+            real++;
+            boolean hit = false;
+            for (StructureLocation l : crev) {
+                if (l.blockX() >= cl.minX() - 1 && l.blockX() <= cl.maxX() + 1 && l.blockZ() >= cl.minZ() - 1 && l.blockZ() <= cl.maxZ() + 1
+                        && l.blockY() >= cl.minY() - 2 && l.blockY() <= cl.maxY() + 2) {
+                    hit = true;
+                    break;
+                }
+            }
+            if (hit) matchedReal++;
+            else issue("ICE_CREVASSE", "missing real crevasse " + cl.pts().size() + " brittle ice around " + ce + " box "
+                    + cl.minX() + "," + cl.minY() + "," + cl.minZ() + ".." + cl.maxX() + "," + cl.maxY() + "," + cl.maxZ());
+        }
+        int modInner = 0, exact = 0;
+        for (StructureLocation l : crev) {
+            if (!inner.containsBlock(l.blockX(), l.blockZ())) continue;
+            modInner++;
+            if (brittle.contains(new P(l.blockX(), l.blockY(), l.blockZ()))) {
+                exact++;
+                report.add("[ice_crevasse exact] " + l.blockX() + "," + l.blockY() + "," + l.blockZ());
+            } else {
+                issue("ICE_CREVASSE", "mod crevasse " + l.blockX() + "," + l.blockY() + "," + l.blockZ() + " has "
+                        + w.block(l.blockX(), l.blockY(), l.blockZ()) + " (nearest brittle ice " + nearest(new P(l.blockX(), l.blockY(), l.blockZ()), brittle) + ")");
+            }
+        }
+        counts("ICE_CREVASSE", real, modInner, Math.min(matchedReal, exact));
+        out(String.format("[ice_crevasse] real clusters=%d matched=%d; mod pins=%d on real brittle ice=%d; brittle blocks=%d; %.0f ms for %d chunks",
+                real, matchedReal, modInner, exact, brittle.size(), ms,
+                (eval.maxCx - eval.minCx + 1) * (eval.maxCz - eval.minCz + 1)));
     }
 
     // ---------------------------------------------------------------- overworld features
