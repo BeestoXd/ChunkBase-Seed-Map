@@ -27,6 +27,11 @@ on:
         required: false
         type: boolean
         default: false
+      build_jar:
+        description: 'Build the mod jar and attach it to the draft release (uncheck to only regenerate the changelog)'
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -138,6 +143,7 @@ jobs:
           EOF
 
       - name: Set up JDK 25
+        if: ${{ inputs.build_jar }}
         uses: actions/setup-java@v6
         with:
           distribution: 'temurin'
@@ -145,6 +151,7 @@ jobs:
           cache: 'gradle'
 
       - name: Build Release Jar
+        if: ${{ inputs.build_jar }}
         env:
           RELEASE_VERSION: ${{ steps.info.outputs.version }}
         run: |
@@ -797,7 +804,7 @@ jobs:
           target_commitish: ${{ github.sha }}
           name: "SeedBase ${{ steps.info.outputs.tag_name }}"
           body: ${{ steps.changelog_gen.outputs.changelog_body }}
-          files: build/libs/seedbase-${{ steps.info.outputs.version }}.jar
+          files: ${{ inputs.build_jar && format('build/libs/seedbase-{0}.jar', steps.info.outputs.version) || '' }}
           draft: true
           prerelease: ${{ steps.info.outputs.is_prerelease == 'true' }}
         env:
