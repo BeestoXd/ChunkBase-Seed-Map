@@ -621,7 +621,7 @@ public class SeedMapScreen extends Screen {
         int cursorWorldZ = (int) Math.round(centerZ + (mouseY - halfH) / zoom);
 
         String biomeName = (seed != 0L && enabledStructures.contains(StructureType.BIOME))
-                ? net.seedbase.core.BiomeMapProvider.getInstance().getBiomeName(cursorWorldX, cursorWorldZ)
+                ? net.seedbase.core.BiomeMapProvider.getInstance().getExactSurfaceBiomeName(cursorWorldX, cursorWorldZ)
                 : null;
 
         String slimeSuffix = (seed != 0L && currentDimension == StructureType.Dimension.OVERWORLD && showSlimeChunks

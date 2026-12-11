@@ -310,10 +310,60 @@ public final class BiomeMapProvider {
         }
     }
 
+    private record SurfaceBiomeEntry(long seed, StructureType.Dimension dim, int x, int z, String id) {}
+
+    private volatile SurfaceBiomeEntry lastSurfaceBiome = null;
+
+    /**
+     * Per-block biome as the game stores and reports it: {@code BiomeManager#getBiome} (seeded fuzzy zoom of
+     * the noise biomes) near the surface. The surface comes from the 2D preliminary surface function, clamped
+     * to sea level for oceans, which keeps the call cheap enough for the render thread (about 0.1 ms; a full
+     * {@code getFirstFreeHeight} column costs about 2 ms). Meant for single positions such as the cursor
+     * readout, not for whole map tiles.
+     */
+    public String getExactSurfaceBiomeIdentifier(int blockX, int blockZ) {
+        NoiseBiomeResolver resolver = this.activeResolver;
+        NoiseBasedChunkGenerator gen = this.activeGenerator;
+        RandomState rs = this.activeRandomState;
+        StructureType.Dimension dim = this.cachedDimension;
+        long seed = this.cachedSeed;
+        if (!initialized || resolver == null) {
+            return null;
+        }
+        SurfaceBiomeEntry last = lastSurfaceBiome;
+        if (last != null && last.seed() == seed && last.dim() == dim && last.x() == blockX && last.z() == blockZ) {
+            return last.id();
+        }
+        try {
+            int y = (dim == StructureType.Dimension.OVERWORLD) ? 256 : 64;
+            if (dim == StructureType.Dimension.OVERWORLD && gen != null && rs != null) {
+                float prelim = rs.getSampler(rs.materialSystem().preliminarySurfaceFunction())
+                        .sampleValue(SamplerContext.EMPTY_UNCACHED, blockX, 0, blockZ);
+                y = Math.max(net.minecraft.util.Mth.floor(prelim), gen.getSeaLevel());
+            }
+            net.minecraft.world.level.biome.BiomeManager mgr = new net.minecraft.world.level.biome.BiomeManager(
+                    resolver::getNoiseBiome, net.minecraft.world.level.biome.BiomeManager.obfuscateSeed(seed)
+            );
+            String id = mgr.getBiome(new net.minecraft.core.BlockPos(blockX, y, blockZ))
+                    .unwrapKey().map(k -> k.identifier().getPath()).orElse(null);
+            lastSurfaceBiome = new SurfaceBiomeEntry(seed, dim, blockX, blockZ, id);
+            return id;
+        } catch (Exception e) {
+            return getBiomeIdentifier(blockX, blockZ);
+        }
+    }
+
+    public String getExactSurfaceBiomeName(int blockX, int blockZ) {
+        return formatBiomeName(getExactSurfaceBiomeIdentifier(blockX, blockZ));
+    }
+
     private final java.util.concurrent.ConcurrentHashMap<String, String> formattedBiomeNames = new java.util.concurrent.ConcurrentHashMap<>();
 
     public String getBiomeName(int blockX, int blockZ) {
-        String path = getBiomeIdentifier(blockX, blockZ);
+        return formatBiomeName(getBiomeIdentifier(blockX, blockZ));
+    }
+
+    public String formatBiomeName(String path) {
         if (path == null) {
             return null;
         }

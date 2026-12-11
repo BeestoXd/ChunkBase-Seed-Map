@@ -22,9 +22,7 @@ import net.minecraft.world.level.levelgen.WorldgenRandom;
 import net.minecraft.world.level.levelgen.XoroshiroRandomSource;
 import net.minecraft.world.level.levelgen.densityfunction.DensityBufferPool;
 import net.minecraft.world.level.levelgen.densityfunction.DensitySampler;
-import net.minecraft.world.level.levelgen.densityfunction.DensityVolume;
 import net.minecraft.world.level.levelgen.densityfunction.SamplerContext;
-import net.minecraft.world.level.levelgen.densityfunction.ScopedDensityBuffer;
 import net.minecraft.world.level.levelgen.structure.BuiltinStructureSets;
 import net.minecraft.world.level.levelgen.structure.BuiltinStructures;
 import net.minecraft.world.level.levelgen.structure.Structure;
@@ -295,53 +293,39 @@ final class GoldenAppleLocator {
         }
     }
 
+    /**
+     * Mirrors {@code ScatteredFeaturePiece#updateHeightPositionToLowestGroundHeight}: the lowest
+     * MOTION_BLOCKING_NO_LEAVES height over the 21x21 footprint. That heightmap counts aquifer and sea
+     * water, so the pre-carve column comes from WORLD_SURFACE_WG and is then lowered through carved air.
+     */
     private static int computePyramidMinSurfaceY(long worldSeed, int fallbackY, int minX, int minZ, int maxX, int maxZ) {
         BiomeMapProvider provider = BiomeMapProvider.getInstance();
         RandomState rs = provider.getRandomState();
         NoiseBasedChunkGenerator gen = provider.getActiveGenerator();
         HolderLookup.Provider lookup = provider.getRegistryLookup();
-        if (rs == null || gen == null) {
+        ExactStructureHelper.BiomeContext ctx = ExactStructureHelper.createBiomeContext();
+        if (rs == null || gen == null || ctx == null) {
             return fallbackY;
         }
         CarvedTerrainHelper.CarvedContext cctx = CarvedTerrainHelper.getOrCreateContext(worldSeed, rs, gen, lookup);
-        int worldMinY = cctx.ngs.noiseSettings().minY();
-        int worldMaxY = worldMinY + cctx.ngs.noiseSettings().height() - 1;
-        int loY = Math.max(worldMinY, 48);
-        int hiY = Math.min(worldMaxY, Math.max(fallbackY + 48, 128));
-        if (hiY <= loY) {
-            return fallbackY;
-        }
-        int hSpan = hiY - loY + 1;
+        int worldMinY = ctx.heightAcc().getMinY();
+        int minSurfaceY = Integer.MAX_VALUE;
 
-        DensitySampler df = cctx.acquireFinalDensitySampler();
+        DensitySampler finalSampler = cctx.acquireFinalDensitySampler();
         DensityBufferPool pool = cctx.acquireBufferPool();
         SamplerContext sctx = SamplerContext.builder().useBufferArena(pool).enableCaches().build();
-        DensityVolume vol = new DensityVolume(21, hSpan, 21, minX, loY, minZ);
-        ExactStructureHelper.BiomeContext ctx = ExactStructureHelper.createBiomeContext();
-        int minSurfaceY = Integer.MAX_VALUE;
-        try (ScopedDensityBuffer buf = sctx.acquireBuffer(vol)) {
-            df.sampleVolume(sctx, buf, vol);
-            for (int x = 0; x < 21; x++) {
-                for (int z = 0; z < 21; z++) {
-                    int colFree = Integer.MAX_VALUE;
-                    if (buf.get(vol.indexUnchecked(x, hSpan - 1, z)) <= 0.0f) {
-                        for (int ly = hSpan - 2; ly >= 0; ly--) {
-                            if (buf.get(vol.indexUnchecked(x, ly, z)) > 0.0f) {
-                                colFree = loY + ly + 1;
-                                break;
-                            }
-                        }
+        CarvedTerrainHelper.ChunkCarveCache carveCache = new CarvedTerrainHelper.ChunkCarveCache(cctx);
+        try (CarvedTerrainHelper.ChunkAquiferCache aqCache = new CarvedTerrainHelper.ChunkAquiferCache(cctx.rs, cctx.ngs)) {
+            for (int x = minX; x <= maxX; x++) {
+                for (int z = minZ; z <= maxZ; z++) {
+                    int free = gen.getFirstFreeHeight(
+                            x, z, net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE_WG, ctx.heightAcc(), rs
+                    );
+                    int y = free - 1;
+                    while (y > worldMinY && aqCache.samplePostCarveState(finalSampler, sctx, carveCache, x, y, z).isAir()) {
+                        y--;
                     }
-                    if (colFree == Integer.MAX_VALUE && ctx != null) {
-                        colFree = gen.getFirstFreeHeight(
-                                minX + x, minZ + z,
-                                net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE_WG,
-                                ctx.heightAcc(), rs
-                        );
-                    }
-                    if (colFree < minSurfaceY) {
-                        minSurfaceY = colFree;
-                    }
+                    minSurfaceY = Math.min(minSurfaceY, y + 1);
                 }
             }
         } finally {

@@ -84,7 +84,11 @@ class FeatureAndCacheParity264Test {
         assertFalse(StructureDiskCache.isCacheable(StructureType.BIOME));
         assertFalse(StructureDiskCache.isCacheable(StructureType.SLIME_CHUNK));
         assertEquals(4, StructureDiskCache.getLocatorVersion(StructureType.END_CITY));
-        assertEquals(3, StructureDiskCache.getLocatorVersion(StructureType.CAVE));
+        assertEquals(4, StructureDiskCache.getLocatorVersion(StructureType.CAVE));
+        assertEquals(3, StructureDiskCache.getLocatorVersion(StructureType.RAVINE));
+        assertEquals(3, StructureDiskCache.getLocatorVersion(StructureType.GOLDEN_APPLE));
+        assertEquals(3, StructureDiskCache.getLocatorVersion(StructureType.IRON_VEIN));
+        assertEquals(3, StructureDiskCache.getLocatorVersion(StructureType.COPPER_VEIN));
         assertEquals(3, StructureDiskCache.getLocatorVersion(StructureType.OCEAN_RUIN));
         assertEquals(3, StructureDiskCache.getLocatorVersion(StructureType.END_GATEWAY));
     }
@@ -136,7 +140,8 @@ class FeatureAndCacheParity264Test {
                             float richness = samplers.sampleValue(richnessDf, x, y, z);
                             if (rand.nextFloat() < richness
                                     && samplers.sampleValue(gapDf, x, y, z) < 0.0f
-                                    && samplers.sampleValue(finalDensityDf, x, y, z) > 0.0f) {
+                                    && (samplers.sampleValue(finalDensityDf, x, y, z) > 0.0f
+                                    || baseSolid(provider, x, y, z))) {
                                 expectedOre = true;
                             }
                         }
@@ -165,6 +170,13 @@ class FeatureAndCacheParity264Test {
         assertTrue(hasIron, "Expected Iron Vein locations with exact solid ore block");
         assertTrue(hasCopper, "Expected Copper Vein locations with exact solid ore block");
         assertTrue(ironBlocksMatched >= 0 && copperBlocksMatched >= 0);
+    }
+
+    /** Vanilla fills density plus aquifer first; aquifer barriers stay solid even where final density is negative. */
+    private static boolean baseSolid(BiomeMapProvider provider, int x, int y, int z) {
+        var gen = provider.getActiveGenerator();
+        var heightAcc = net.minecraft.world.level.LevelHeightAccessor.create(gen.getMinY(), gen.getGenDepth());
+        return gen.getBaseColumn(x, z, heightAcc, provider.getRandomState()).isSolid(y);
     }
 
     private static ResourceKey<DensityFunction> dfKey(String path) {
