@@ -109,6 +109,38 @@ class BiomeAndTerrain264Test {
     }
 
     @Test
+    void mapTileBiomesMatchVanillaPerBlockBiomesAtEveryZoom() {
+        BiomeMapProvider provider = BiomeMapProvider.getInstance();
+        for (long seed : new long[]{Vanilla264TestHarness.LIVE_MC_264_SEED, 123456789L}) {
+            for (StructureType.Dimension dim : StructureType.Dimension.values()) {
+                assertTrue(provider.ensureReady(seed, dim));
+                var wg = Vanilla264TestHarness.worldgen(seed, dim);
+                Climate.Sampler sampler = wg.randomState().createClimateSampler(SamplerContext.EMPTY_UNCACHED);
+                NoiseBiomeResolver vanilla = wg.generator().getBiomeSource().createResolver(sampler);
+                // What 26.4 stores per block (and F3 shows): the seeded fuzzy zoom of the noise biomes.
+                var stored = new net.minecraft.world.level.biome.BiomeManager(vanilla::getNoiseBiome,
+                        net.minecraft.world.level.biome.BiomeManager.obfuscateSeed(seed));
+                int y = WorldTerrainProvider.tileBiomeY(dim);
+                int tileMinX = dim == StructureType.Dimension.END ? 1024 : -700;
+                int tileMinZ = dim == StructureType.Dimension.END ? 1024 : 300;
+                for (int blockStep : new int[]{1, 2, 4, 16}) {
+                    var tile = WorldTerrainProvider.createTileBiomeManager(provider.getActiveResolver(), seed, dim,
+                            tileMinX, tileMinZ, 128, blockStep, () -> false);
+                    for (int pz = 0; pz < 128; pz += 3) {
+                        for (int px = 0; px < 128; px += 3) {
+                            int x = tileMinX + px * blockStep;
+                            int z = tileMinZ + pz * blockStep;
+                            assertEquals(stored.getBiome(new net.minecraft.core.BlockPos(x, y, z)).unwrapKey().orElseThrow(),
+                                    tile.getBiome(x, y, z).unwrapKey().orElseThrow(),
+                                    "seed " + seed + " " + dim + " step " + blockStep + " block " + x + "," + z);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
     void rendersShadedTerrainTilesAcrossOverworldNetherAndEnd() {
         BiomeMapProvider provider = BiomeMapProvider.getInstance();
         WorldTerrainProvider terrain = WorldTerrainProvider.getInstance();
