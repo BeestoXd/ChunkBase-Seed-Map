@@ -802,6 +802,10 @@ public final class StructureCalculator {
         int originChunkZ = originZ >> 4;
         int radiusChunks = maxSearchRadiusBlocks >> 4;
 
+        if (type == StructureType.ICE_CAVES || type == StructureType.ICE_CREVASSE) {
+            return IceCaveLocator.findNearest(worldSeed, type, originX, originZ, maxSearchRadiusBlocks);
+        }
+
         if (usesExpandingRingSearch(type)) {
             int startRing = (type == StructureType.DESERT_WELL || type == StructureType.GOLDEN_APPLE || type == StructureType.END_GATEWAY) ? 16 : 4;
             List<StructureType> singleFilter = Collections.singletonList(type);
