@@ -1,69 +1,25 @@
 package net.seedbase.core;
 
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Holder;
 import net.minecraft.core.QuartPos;
-import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.SectionPos;
-import net.minecraft.core.registries.Registries;
-import net.minecraft.resources.Identifier;
-import net.minecraft.resources.ResourceKey;
-import net.minecraft.util.RandomSource;
-import net.minecraft.world.flag.FeatureFlags;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LevelHeightAccessor;
-import net.minecraft.world.level.StructureManager;
-import net.minecraft.world.level.WorldGenLevel;
-import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.BiomeManager;
 import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.biome.Climate;
-import net.minecraft.world.level.biome.FeatureSorter;
-import net.minecraft.world.level.biome.MultiNoiseBiomeSource;
-import net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterList;
-import net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterLists;
 import net.minecraft.world.level.biome.NoiseBiomeResolver;
-import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.biome.CachedChunkBiomeResolver;
-import net.minecraft.world.level.chunk.ChunkAccess;
-import net.minecraft.world.level.chunk.LevelChunkSection;
-import net.minecraft.world.level.chunk.PalettedContainerFactory;
-import net.minecraft.world.level.chunk.ProtoChunk;
-import net.minecraft.world.level.chunk.UpgradeData;
 import net.minecraft.world.level.levelgen.GenerationStep;
-import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
-import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
 import net.minecraft.world.level.levelgen.RandomState;
-import net.minecraft.world.level.levelgen.WorldgenRandom;
-import net.minecraft.world.level.levelgen.XoroshiroRandomSource;
-import net.minecraft.world.level.levelgen.blending.Blender;
-import net.minecraft.world.level.levelgen.densityfunction.SamplerContext;
-import net.minecraft.world.level.levelgen.feature.Feature;
-import net.minecraft.world.level.levelgen.placement.PlacedFeature;
-import net.minecraft.world.level.levelgen.placement.PlacementContext;
-import net.minecraft.world.level.levelgen.placement.PlacementModifier;
-import net.minecraft.world.level.levelgen.structure.StructureStart;
-import net.minecraft.world.level.material.FluidState;
-import net.minecraft.world.level.levelgen.structure.Structure;
-import net.minecraft.world.level.chunk.status.ChunkStatus;
-import net.minecraft.world.ticks.ProtoChunkTicks;
 
-import java.lang.reflect.InvocationHandler;
-import java.lang.reflect.Method;
-import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.EnumSet;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
-import java.util.function.Predicate;
 
 /**
  * Exact vanilla 26.4 locators for the underground {@code minecraft:ice_caves} biome and the
@@ -87,10 +43,6 @@ final class IceCaveLocator {
      */
     static final double ICE_CAVES_MAX_TEMPERATURE = -0.15;
     private static final int MIN_Y = -64;
-    private static final int HEIGHT = 384;
-    private static final int SECTIONS = HEIGHT / 16;
-    private static final int MAX_BIOME_CHUNKS = 1024;
-    private static final int MAX_TERRAIN_CHUNKS = 160;
 
     private static final Map<ExactStructureHelper.ChunkSeedKey, List<StructureCalculator.StructureLocation>> CELL_CACHE =
             ExactStructureHelper.createLruMap(1024);
@@ -283,79 +235,31 @@ final class IceCaveLocator {
 
     static final class Sim {
         final long seed;
-        final RegistryAccess ra;
+        final VanillaDecorationReplay.Engine engine;
         final NoiseBasedChunkGenerator generator;
         final RandomState rs;
         final NoiseBiomeResolver resolver;
         final Climate.Sampler climate;
         final BiomeManager biomeManager;
-        final LevelHeightAccessor heightAcc = LevelHeightAccessor.create(MIN_Y, HEIGHT);
-        final PalettedContainerFactory factory;
-        final StructureManager noStructures;
-        final List<FeatureSorter.StepFeatureData> steps;
-        final PlacedFeature crevasse;
+        final LevelHeightAccessor heightAcc;
         final int crevasseStep;
         final int crevasseIndex;
-        private final Map<Long, ProtoChunk> biomeChunks = ExactStructureHelper.createLruMap(MAX_BIOME_CHUNKS);
-        private final Map<Long, ProtoChunk> terrainChunks = ExactStructureHelper.createLruMap(MAX_TERRAIN_CHUNKS);
+        private final Map<Long, Boolean> cellGate = ExactStructureHelper.createLruMap(16384);
 
         Sim(long seed) {
             this.seed = seed;
-            this.ra = UndergroundStructureOverlay.engineRegistryAccess();
-            var noiseSettings = ra.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(NoiseGeneratorSettings.OVERWORLD);
-            Holder<MultiNoiseBiomeSourceParameterList> params = ra.lookupOrThrow(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST)
-                    .getOrThrow(MultiNoiseBiomeSourceParameterLists.OVERWORLD);
-            MultiNoiseBiomeSource source = MultiNoiseBiomeSource.createFromPreset(params);
-            this.generator = new NoiseBasedChunkGenerator(source, noiseSettings);
-            this.rs = RandomState.createForGenerator(ra.lookupOrThrow(Registries.NOISE), seed, generator, heightAcc);
-            this.climate = rs.createClimateSampler(SamplerContext.EMPTY_UNCACHED);
-            this.resolver = source.createResolver(climate);
-            this.biomeManager = new BiomeManager(resolver::getNoiseBiome, BiomeManager.obfuscateSeed(seed));
-            this.factory = PalettedContainerFactory.create(ra);
-            this.noStructures = new StructureManager(null, null, null) {
-                @Override
-                public List<StructureStart> startsForStructure(int sectionX, int sectionZ, Predicate<Structure> matcher) {
-                    return List.of();
-                }
-
-                @Override
-                public boolean shouldGenerateStructures() {
-                    return false;
-                }
-            };
-            this.steps = FeatureSorter.buildFeaturesPerStep(
-                    List.copyOf(source.possibleBiomes()), b -> b.value().getGenerationSettings().features(), true
-            );
-            this.crevasse = ra.lookupOrThrow(Registries.PLACED_FEATURE)
-                    .getOrThrow(ResourceKey.create(Registries.PLACED_FEATURE, Identifier.withDefaultNamespace("ice_crevasse")))
-                    .value();
+            this.engine = VanillaDecorationReplay.engine(seed);
+            if (engine == null) {
+                throw new IllegalStateException("vanilla worldgen replay is unavailable");
+            }
+            this.generator = engine.generator;
+            this.rs = engine.rs;
+            this.resolver = engine.resolver;
+            this.climate = engine.climate;
+            this.biomeManager = engine.biomeManager;
+            this.heightAcc = engine.heightAcc;
             this.crevasseStep = GenerationStep.Decoration.UNDERGROUND_DECORATION.ordinal();
-            this.crevasseIndex = steps.get(crevasseStep).indexMapping().applyAsInt(crevasse);
-            if (crevasseIndex < 0) {
-                throw new IllegalStateException("ice_crevasse is not in the overworld feature list");
-            }
-        }
-
-        /** Structure starts come from the shared overlay engine; its start cache is keyed by seed only. */
-        UndergroundStructureOverlay.TileStarts structureStarts(int cx, int cz) {
-            BiomeMapProvider provider = BiomeMapProvider.getInstance();
-            net.minecraft.core.HolderLookup.Provider lookup;
-            RandomState providerRs;
-            NoiseBasedChunkGenerator providerGen;
-            synchronized (provider) {
-                if (!provider.ensureReady(seed, StructureType.Dimension.OVERWORLD)) {
-                    return UndergroundStructureOverlay.TileStarts.EMPTY;
-                }
-                lookup = provider.getRegistryLookup();
-                providerRs = provider.getRandomState();
-                providerGen = provider.getActiveGenerator();
-            }
-            if (lookup == null || providerRs == null || providerGen == null) {
-                return UndergroundStructureOverlay.TileStarts.EMPTY;
-            }
-            CarvedTerrainHelper.CarvedContext cctx = CarvedTerrainHelper.getOrCreateContext(seed, providerRs, providerGen, lookup);
-            ExactStructureHelper.BiomeContext bctx = new ExactStructureHelper.BiomeContext(generator, rs, heightAcc, climate, resolver);
-            return UndergroundStructureOverlay.findIceCaveStarts(cctx, bctx, cx, cz);
+            this.crevasseIndex = engine.featureIndex(crevasseStep, "ice_crevasse");
         }
 
         BlockPos refineToIceCavesBlock(int qx, int qy, int qz) {
@@ -378,58 +282,6 @@ final class IceCaveLocator {
             }
             return best;
         }
-
-        // ---------------------------- chunk building ----------------------------
-
-        ProtoChunk biomeChunk(int cx, int cz) {
-            long key = ChunkPos.pack(cx, cz);
-            ProtoChunk terrain = terrainChunks.get(key);
-            if (terrain != null) return terrain;
-            ProtoChunk chunk = biomeChunks.get(key);
-            if (chunk != null) return chunk;
-            chunk = newChunk(cx, cz, null);
-            chunk.fillBiomes(new CachedChunkBiomeResolver(chunk, resolver, BiomeManager.obfuscateSeed(seed)));
-            chunk.setPersistedStatus(ChunkStatus.BIOMES);
-            biomeChunks.put(key, chunk);
-            return chunk;
-        }
-
-        ProtoChunk terrainChunk(int cx, int cz) {
-            long key = ChunkPos.pack(cx, cz);
-            ProtoChunk chunk = terrainChunks.get(key);
-            if (chunk != null) return chunk;
-            ProtoChunk biomes = biomeChunk(cx, cz);
-            chunk = newChunk(cx, cz, copySections(biomes));
-            chunk.setPersistedStatus(ChunkStatus.BIOMES);
-            Set<Holder<Biome>> possible = chunk.collectBiomesInPalette(new HashSet<>());
-            chunk = (ProtoChunk) generator.buildTerrain(chunk, Blender.empty(), rs, noStructures, null, possible).join();
-            chunk.setPersistedStatus(ChunkStatus.TERRAIN);
-            Heightmap.primeHeightmaps(chunk, EnumSet.allOf(Heightmap.Types.class));
-            terrainChunks.put(key, chunk);
-            biomeChunks.remove(key);
-            return chunk;
-        }
-
-        private ProtoChunk newChunk(int cx, int cz, LevelChunkSection[] sections) {
-            return new ProtoChunk(
-                    new ChunkPos(cx, cz), UpgradeData.EMPTY, sections,
-                    new ProtoChunkTicks<>(), new ProtoChunkTicks<>(), heightAcc, factory, null
-            ) {
-                @Override
-                public void markPosForPostProcessing(BlockPos pos) {}
-            };
-        }
-
-        private static LevelChunkSection[] copySections(ChunkAccess src) {
-            LevelChunkSection[] in = src.getSections();
-            LevelChunkSection[] out = new LevelChunkSection[in.length];
-            for (int i = 0; i < in.length; i++) {
-                out[i] = in[i].copy();
-            }
-            return out;
-        }
-
-        private final Map<Long, Boolean> cellGate = ExactStructureHelper.createLruMap(16384);
 
         /**
          * Cheap 2D pre-check on the temperature noise: ice caves only win the climate lookup where the
@@ -462,20 +314,13 @@ final class IceCaveLocator {
             if (!cellMayHaveIceCaves(Math.floorDiv(cx, CELL_CHUNKS), Math.floorDiv(cz, CELL_CHUNKS))) {
                 return false;
             }
-            Set<Holder<Biome>> biomes = biomeChunk(cx, cz).collectBiomesInPalette(new HashSet<>());
-            for (Holder<Biome> b : biomes) {
-                if (b.is(Biomes.ICE_CAVES)) return true;
-            }
-            return false;
+            return engine.chunkHasBiome(cx, cz, Biomes.ICE_CAVES);
         }
 
-        // ---------------------------- decoration replay ----------------------------
-
-        /** Test hook: the block states of chunk (cx, cz) right after its crevasse feature ran. */
-        java.util.function.Function<BlockPos, BlockState> debugDecorated(int cx, int cz) {
-            Region region = new Region(this, cx, cz);
-            region.decorate(cx, cz, new ArrayList<>(), true);
-            return p -> region.read(p.getX(), p.getY(), p.getZ());
+        private List<BlockPos> crevasseOrigins(VanillaDecorationReplay.Region region, int cx, int cz) {
+            List<BlockPos> origins = new ArrayList<>();
+            region.decorate(cx, cz, crevasseStep, crevasseIndex, Set.of(crevasseIndex), (step, index, pos) -> origins.add(pos));
+            return origins;
         }
 
         List<StructureCalculator.StructureLocation> locateCrevasses(int cx, int cz) {
@@ -485,22 +330,19 @@ final class IceCaveLocator {
             // Vanilla decorates a chunk after any subset of its neighbours, in an order the seed does not
             // fix. Keep only crevasses that form both when no neighbour and when every neighbour has
             // been decorated first, so a pin does not depend on that order.
-            List<BlockPos> origins = new ArrayList<>();
-            new Region(this, cx, cz).decorate(cx, cz, origins, true);
+            List<BlockPos> origins = crevasseOrigins(engine.newRegion(), cx, cz);
             if (origins.isEmpty()) {
                 return List.of();
             }
-            Region afterNeighbours = new Region(this, cx, cz);
+            VanillaDecorationReplay.Region afterNeighbours = engine.newRegion();
             for (int dx = -1; dx <= 1; dx++) {
                 for (int dz = -1; dz <= 1; dz++) {
                     if ((dx != 0 || dz != 0) && chunkHasIceCaves(cx + dx, cz + dz)) {
-                        afterNeighbours.decorate(cx + dx, cz + dz, null, false);
+                        afterNeighbours.decorate(cx + dx, cz + dz, crevasseStep, -1, Set.of(), null);
                     }
                 }
             }
-            List<BlockPos> late = new ArrayList<>();
-            afterNeighbours.decorate(cx, cz, late, true);
-            origins.retainAll(late);
+            origins.retainAll(crevasseOrigins(afterNeighbours, cx, cz));
             if (origins.isEmpty()) {
                 return List.of();
             }
@@ -511,269 +353,6 @@ final class IceCaveLocator {
                 ));
             }
             return out;
-        }
-    }
-
-    /** A 3x3 chunk view around one chunk that vanilla features can read and write. */
-    private static final class Region {
-        private final Sim sim;
-        private final int centerX;
-        private final int centerZ;
-        private final Map<Long, ProtoChunk> chunks = new HashMap<>();
-        private final WorldGenLevel level;
-        private int decX;
-        private int decZ;
-
-        Region(Sim sim, int centerX, int centerZ) {
-            this.sim = sim;
-            this.centerX = centerX;
-            this.centerZ = centerZ;
-            this.decX = centerX;
-            this.decZ = centerZ;
-            this.level = createLevel();
-        }
-
-        ProtoChunk chunk(int cx, int cz) {
-            long key = ChunkPos.pack(cx, cz);
-            ProtoChunk c = chunks.get(key);
-            if (c == null) {
-                ProtoChunk base = sim.terrainChunk(cx, cz);
-                c = sim.newChunk(cx, cz, Sim.copySections(base));
-                c.setPersistedStatus(ChunkStatus.TERRAIN);
-                for (Heightmap.Types type : Heightmap.Types.values()) {
-                    c.setHeightmap(type, base.getOrCreateHeightmapUnprimed(type).getRawData().clone());
-                }
-                chunks.put(key, c);
-            }
-            return c;
-        }
-
-        private boolean writable(int x, int z) {
-            int cx = SectionPos.blockToSectionCoord(x);
-            int cz = SectionPos.blockToSectionCoord(z);
-            return Math.abs(cx - decX) <= 1 && Math.abs(cz - decZ) <= 1;
-        }
-
-        private BlockState read(int x, int y, int z) {
-            if (y < MIN_Y || y >= MIN_Y + HEIGHT) {
-                return Blocks.VOID_AIR.defaultBlockState();
-            }
-            return chunk(SectionPos.blockToSectionCoord(x), SectionPos.blockToSectionCoord(z)).getBlockState(new BlockPos(x, y, z));
-        }
-
-        /**
-         * Replays ChunkGenerator#applyBiomeDecoration for one chunk, through ice_crevasse when
-         * {@code stopAfterCrevasse}, otherwise through the end of the crevasse's step.
-         */
-        void decorate(int chunkX, int chunkZ, List<BlockPos> crevasses, boolean stopAfterCrevasse) {
-            this.decX = chunkX;
-            this.decZ = chunkZ;
-            ChunkPos centerPos = new ChunkPos(chunkX, chunkZ);
-            BlockPos origin = new BlockPos(centerPos.getMinBlockX(), MIN_Y, centerPos.getMinBlockZ());
-            WorldgenRandom random = new WorldgenRandom(new XoroshiroRandomSource(0L));
-            long decorationSeed = random.setDecorationSeed(sim.seed, origin.getX(), origin.getZ());
-
-            Set<Holder<Biome>> possibleBiomes = new HashSet<>();
-            for (int dx = -1; dx <= 1; dx++) {
-                for (int dz = -1; dz <= 1; dz++) {
-                    sim.biomeChunk(chunkX + dx, chunkZ + dz).collectBiomesInPalette(possibleBiomes);
-                }
-            }
-            UndergroundStructureOverlay.TileStarts starts = sim.structureStarts(chunkX, chunkZ);
-            for (int stepIndex = 0; stepIndex <= sim.crevasseStep; stepIndex++) {
-                try {
-                    UndergroundStructureOverlay.placeStartsForStep(starts, level, sim.generator, decorationSeed, stepIndex, chunkX, chunkZ);
-                } catch (RuntimeException e) {
-                    // Same as for features below: a piece that needs a live server is skipped.
-                }
-                FeatureSorter.StepFeatureData stepData = sim.steps.get(stepIndex);
-                Set<Integer> indices = new HashSet<>();
-                for (Holder<Biome> biome : possibleBiomes) {
-                    var perStep = biome.value().getGenerationSettings().features();
-                    if (stepIndex < perStep.size()) {
-                        perStep.get(stepIndex).stream().map(Holder::value)
-                                .forEach(f -> indices.add(stepData.indexMapping().applyAsInt(f)));
-                    }
-                }
-                int[] order = indices.stream().mapToInt(Integer::intValue).toArray();
-                Arrays.sort(order);
-                for (int globalIndex : order) {
-                    if (globalIndex < 0) continue;
-                    if (stepIndex == sim.crevasseStep && globalIndex > sim.crevasseIndex && stopAfterCrevasse) {
-                        return;
-                    }
-                    PlacedFeature feature = stepData.features().get(globalIndex);
-                    random.setFeatureSeed(decorationSeed, globalIndex, stepIndex);
-                    boolean isCrevasse = stepIndex == sim.crevasseStep && globalIndex == sim.crevasseIndex;
-                    try {
-                        place(feature, random, origin, isCrevasse ? crevasses : null);
-                    } catch (RuntimeException e) {
-                        // A feature that needs a live server (block entity loot, entities) cannot run on
-                        // this view. Skip it; it never shapes the floors a crevasse is carved into.
-                    }
-                }
-            }
-        }
-
-        /** Same traversal as vanilla FeaturePlacer#placeWithBiomeCheck, recording crevasse origins. */
-        private void place(PlacedFeature placed, RandomSource random, BlockPos origin, List<BlockPos> record) {
-            PlacementContext context = new PlacementContext(level, sim.generator, Optional.of(placed));
-            Feature feature = placed.feature().value();
-            List<PlacementModifier> placement = placed.placement();
-            if (placement.isEmpty()) {
-                boolean ok = feature.place(level, sim.generator, random, origin);
-                if (ok && record != null) record.add(origin);
-                return;
-            }
-            List<BlockPos> positions = new ArrayList<>();
-            List<Integer> modifierIndices = new ArrayList<>();
-            List<BlockPos> modified = new ArrayList<>();
-            positions.add(origin);
-            modifierIndices.add(0);
-            while (!positions.isEmpty()) {
-                BlockPos pos = positions.removeLast();
-                int modifierIndex = modifierIndices.removeLast();
-                modified.clear();
-                placement.get(modifierIndex).modify(context, random, pos, modified::add);
-                int next = modifierIndex + 1;
-                if (next < placement.size()) {
-                    for (int i = modified.size() - 1; i >= 0; i--) {
-                        positions.add(modified.get(i));
-                        modifierIndices.add(next);
-                    }
-                } else {
-                    for (BlockPos p : new ArrayList<>(modified)) {
-                        boolean ok = feature.place(level, sim.generator, random, p);
-                        if (ok && record != null) record.add(p.immutable());
-                    }
-                }
-            }
-        }
-
-        private WorldGenLevel createLevel() {
-            RandomSource levelRandom = RandomSource.create(0L);
-            InvocationHandler handler = new InvocationHandler() {
-                @Override
-                public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
-                    switch (method.getName()) {
-                        case "getBlockState": {
-                            BlockPos p = (BlockPos) args[0];
-                            return read(p.getX(), p.getY(), p.getZ());
-                        }
-                        case "getFluidState": {
-                            BlockPos p = (BlockPos) args[0];
-                            return read(p.getX(), p.getY(), p.getZ()).getFluidState();
-                        }
-                        case "isStateAtPosition": {
-                            BlockPos p = (BlockPos) args[0];
-                            @SuppressWarnings("unchecked") Predicate<BlockState> pred = (Predicate<BlockState>) args[1];
-                            return pred.test(read(p.getX(), p.getY(), p.getZ()));
-                        }
-                        case "isFluidAtPosition": {
-                            BlockPos p = (BlockPos) args[0];
-                            @SuppressWarnings("unchecked") Predicate<FluidState> pred = (Predicate<FluidState>) args[1];
-                            return pred.test(read(p.getX(), p.getY(), p.getZ()).getFluidState());
-                        }
-                        case "setBlock": {
-                            BlockPos p = (BlockPos) args[0];
-                            BlockState st = (BlockState) args[1];
-                            if (!writable(p.getX(), p.getZ()) || p.getY() < MIN_Y || p.getY() >= MIN_Y + HEIGHT) return false;
-                            chunk(SectionPos.blockToSectionCoord(p.getX()), SectionPos.blockToSectionCoord(p.getZ()))
-                                    .setBlockState(p, st, 0);
-                            return true;
-                        }
-                        case "removeBlock":
-                        case "destroyBlock": {
-                            BlockPos p = (BlockPos) args[0];
-                            if (!writable(p.getX(), p.getZ())) return false;
-                            BlockState air = read(p.getX(), p.getY(), p.getZ()).getFluidState().createLegacyBlock();
-                            chunk(SectionPos.blockToSectionCoord(p.getX()), SectionPos.blockToSectionCoord(p.getZ()))
-                                    .setBlockState(p, air, 0);
-                            return true;
-                        }
-                        case "ensureCanWrite": {
-                            BlockPos p = (BlockPos) args[0];
-                            return writable(p.getX(), p.getZ());
-                        }
-                        case "getChunk": {
-                            if (args[0] instanceof BlockPos p) {
-                                return chunk(SectionPos.blockToSectionCoord(p.getX()), SectionPos.blockToSectionCoord(p.getZ()));
-                            }
-                            return chunk((int) args[0], (int) args[1]);
-                        }
-                        case "hasChunk":
-                        case "hasChunkAt":
-                        case "hasChunksAt":
-                            return true;
-                        case "getHeight": {
-                            if (args == null || args.length == 0) return HEIGHT;
-                            Heightmap.Types type = (Heightmap.Types) args[0];
-                            int x = (int) args[1];
-                            int z = (int) args[2];
-                            return chunk(SectionPos.blockToSectionCoord(x), SectionPos.blockToSectionCoord(z))
-                                    .getHeight(type, x & 15, z & 15) + 1;
-                        }
-                        case "getMinY":
-                            return MIN_Y;
-                        case "getSeaLevel":
-                            return sim.generator.getSeaLevel();
-                        case "getSeed":
-                            return sim.seed;
-                        case "getRandom":
-                            return levelRandom;
-                        case "getBiomeManager":
-                            return sim.biomeManager;
-                        case "getUncachedBiome":
-                        case "getUncachedNoiseBiome":
-                        case "getNoiseBiome": {
-                            int x = (int) args[0], y = (int) args[1], z = (int) args[2];
-                            if (method.getName().equals("getUncachedBiome")) {
-                                return sim.biomeManager.getBiome(new BlockPos(x, y, z));
-                            }
-                            return sim.resolver.getNoiseBiome(x, y, z);
-                        }
-                        case "registryAccess":
-                            return sim.ra;
-                        case "enabledFeatures":
-                            return FeatureFlags.VANILLA_SET;
-                        case "isClientSide":
-                            return false;
-                        case "getBlockEntity":
-                            return null;
-                        case "lookup": {
-                            @SuppressWarnings({"rawtypes", "unchecked"}) ResourceKey key = (ResourceKey) args[0];
-                            return lookup(sim.ra, key);
-                        }
-                        case "hashCode":
-                            return System.identityHashCode(proxy);
-                        case "equals":
-                            return proxy == args[0];
-                        case "toString":
-                            return "SeedBaseIceCaveRegion[" + centerX + "," + centerZ + "]";
-                        default:
-                            if (method.isDefault()) {
-                                return InvocationHandler.invokeDefault(proxy, method, args);
-                            }
-                            Class<?> rt = method.getReturnType();
-                            if (rt == boolean.class) return false;
-                            if (rt == int.class) return 0;
-                            if (rt == long.class) return 0L;
-                            if (rt == float.class) return 0f;
-                            if (rt == double.class) return 0d;
-                            if (rt == Optional.class) return Optional.empty();
-                            if (rt == List.class) return List.of();
-                            return null;
-                    }
-                }
-            };
-            return (WorldGenLevel) Proxy.newProxyInstance(
-                    WorldGenLevel.class.getClassLoader(), new Class<?>[]{WorldGenLevel.class}, handler
-            );
-        }
-
-        @SuppressWarnings({"rawtypes", "unchecked"})
-        private static Object lookup(RegistryAccess ra, ResourceKey key) {
-            return ra.lookup(key);
         }
     }
 }
