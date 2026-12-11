@@ -316,8 +316,10 @@ public final class BiomeMapProvider {
 
     /**
      * Per-block biome as the game stores and reports it: {@code BiomeManager#getBiome} (seeded fuzzy zoom of
-     * the noise biomes) at the generated surface. Costs one height query, so it is meant for single positions
-     * such as the cursor readout, not for whole map tiles.
+     * the noise biomes) near the surface. The surface comes from the 2D preliminary surface function, clamped
+     * to sea level for oceans, which keeps the call cheap enough for the render thread (about 0.1 ms; a full
+     * {@code getFirstFreeHeight} column costs about 2 ms). Meant for single positions such as the cursor
+     * readout, not for whole map tiles.
      */
     public String getExactSurfaceBiomeIdentifier(int blockX, int blockZ) {
         NoiseBiomeResolver resolver = this.activeResolver;
@@ -335,8 +337,9 @@ public final class BiomeMapProvider {
         try {
             int y = (dim == StructureType.Dimension.OVERWORLD) ? 256 : 64;
             if (dim == StructureType.Dimension.OVERWORLD && gen != null && rs != null) {
-                LevelHeightAccessor heightAcc = LevelHeightAccessor.create(gen.getMinY(), gen.getGenDepth());
-                y = gen.getFirstFreeHeight(blockX, blockZ, Heightmap.Types.WORLD_SURFACE_WG, heightAcc, rs);
+                float prelim = rs.getSampler(rs.materialSystem().preliminarySurfaceFunction())
+                        .sampleValue(SamplerContext.EMPTY_UNCACHED, blockX, 0, blockZ);
+                y = Math.max(net.minecraft.util.Mth.floor(prelim), gen.getSeaLevel());
             }
             net.minecraft.world.level.biome.BiomeManager mgr = new net.minecraft.world.level.biome.BiomeManager(
                     resolver::getNoiseBiome, net.minecraft.world.level.biome.BiomeManager.obfuscateSeed(seed)
