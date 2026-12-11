@@ -42,12 +42,27 @@ final class IceCaveLocator {
      * Points are sampled every 16 blocks, far finer than the temperature noise varies.
      */
     static final double ICE_CAVES_MAX_TEMPERATURE = -0.15;
+    /*
+     * The other 2D climate values of every ice caves column on the same two seeds stayed inside humidity
+     * <= 0.40, continentalness <= 0.29 and weirdness >= 0.00. Each bound below adds the same 0.15 margin.
+     * Only depth varies with Y, so one sample per column rules the whole column in or out.
+     */
+    static final double ICE_CAVES_MAX_HUMIDITY = 0.55;
+    static final double ICE_CAVES_MAX_CONTINENTALNESS = 0.45;
+    static final double ICE_CAVES_MIN_WEIRDNESS = -0.15;
+
+    static boolean climateAllowsIceCaves(Climate.TargetPoint tp) {
+        return tp.temperature() / 10000.0 <= ICE_CAVES_MAX_TEMPERATURE
+                && tp.humidity() / 10000.0 <= ICE_CAVES_MAX_HUMIDITY
+                && tp.continentalness() / 10000.0 <= ICE_CAVES_MAX_CONTINENTALNESS
+                && tp.weirdness() / 10000.0 >= ICE_CAVES_MIN_WEIRDNESS;
+    }
     private static final int MIN_Y = -64;
 
     private static final Map<ExactStructureHelper.ChunkSeedKey, List<StructureCalculator.StructureLocation>> CELL_CACHE =
-            ExactStructureHelper.createLruMap(1024);
+            ExactStructureHelper.createLruMap(16384);
     private static final Map<ExactStructureHelper.ChunkSeedKey, List<StructureCalculator.StructureLocation>> CREVASSE_CACHE =
-            ExactStructureHelper.createLruMap(4096);
+            ExactStructureHelper.createLruMap(65536);
 
     private static final Object SIM_LOCK = new Object();
     private static volatile Sim cachedSim;
@@ -115,6 +130,76 @@ final class IceCaveLocator {
         return out;
     }
 
+    /** Ice Caves pin of a cell (empty when the cell has none), cached. */
+    static List<StructureCalculator.StructureLocation> cellPins(Sim sim, int cellX, int cellZ) {
+        var key = new ExactStructureHelper.ChunkSeedKey(sim.seed, cellX, cellZ);
+        List<StructureCalculator.StructureLocation> cached = CELL_CACHE.get(key);
+        if (cached == null) {
+            cached = locateIceCavesCell(sim, cellX, cellZ);
+            CELL_CACHE.put(key, cached);
+        }
+        return cached;
+    }
+
+    private static List<StructureCalculator.StructureLocation> crevassesInCell(Sim sim, int cellX, int cellZ) {
+        List<StructureCalculator.StructureLocation> out = new ArrayList<>();
+        for (int cx = cellX * CELL_CHUNKS; cx < cellX * CELL_CHUNKS + CELL_CHUNKS; cx++) {
+            for (int cz = cellZ * CELL_CHUNKS; cz < cellZ * CELL_CHUNKS + CELL_CHUNKS; cz++) {
+                var key = new ExactStructureHelper.ChunkSeedKey(sim.seed, cx, cz);
+                List<StructureCalculator.StructureLocation> cached = CREVASSE_CACHE.get(key);
+                if (cached == null) {
+                    cached = sim.locateCrevasses(cx, cz);
+                    CREVASSE_CACHE.put(key, cached);
+                }
+                out.addAll(cached);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Nearest Ice Caves pin or Ice Crevasse to a point. Cells are searched ring by ring outwards (each ring
+     * in parallel) and the search stops once no unsearched cell can be closer than the best hit.
+     */
+    static StructureCalculator.StructureLocation findNearest(
+            long worldSeed, StructureType type, int originX, int originZ, int maxRadiusBlocks
+    ) {
+        Sim sim = getSim(worldSeed);
+        if (sim == null) return null;
+        int cellBlocks = CELL_CHUNKS * 16;
+        int ocx = Math.floorDiv(originX, cellBlocks);
+        int ocz = Math.floorDiv(originZ, cellBlocks);
+        int maxRing = maxRadiusBlocks / cellBlocks + 1;
+        StructureCalculator.StructureLocation best = null;
+        double bestSq = Double.MAX_VALUE;
+        for (int r = 0; r <= maxRing; r++) {
+            List<int[]> ring = new ArrayList<>();
+            for (int dx = -r; dx <= r; dx++) {
+                for (int dz = -r; dz <= r; dz++) {
+                    if (Math.max(Math.abs(dx), Math.abs(dz)) == r) ring.add(new int[]{ocx + dx, ocz + dz});
+                }
+            }
+            List<StructureCalculator.StructureLocation> hits = ring.parallelStream()
+                    .flatMap(c -> (type == StructureType.ICE_CAVES
+                            ? cellPins(sim, c[0], c[1])
+                            : sim.cellMayHaveIceCaves(c[0], c[1]) ? crevassesInCell(sim, c[0], c[1]) : List.<StructureCalculator.StructureLocation>of()
+                    ).stream())
+                    .toList();
+            for (StructureCalculator.StructureLocation l : hits) {
+                double dx = l.blockX() - originX, dz = l.blockZ() - originZ;
+                double d = dx * dx + dz * dz;
+                if (d < bestSq) {
+                    bestSq = d;
+                    best = l;
+                }
+            }
+            // Every cell of ring r + 1 and beyond is at least r cells away from the origin's cell.
+            double reach = (double) r * cellBlocks;
+            if (best != null && bestSq <= reach * reach) break;
+        }
+        return best != null && bestSq <= (double) maxRadiusBlocks * maxRadiusBlocks ? best : null;
+    }
+
     static void clearCache() {
         synchronized (SIM_LOCK) {
             cachedSim = null;
@@ -171,6 +256,9 @@ final class IceCaveLocator {
         for (int[] d : CELL_ORDER) {
             int qx = baseQx + d[0];
             int qz = baseQz + d[1];
+            if (!climateAllowsIceCaves(sim.climate.sample(qx, 0, qz))) {
+                continue;
+            }
             int n = 0;
             for (int qy = minQy; qy <= maxQy; qy++) {
                 if (sim.resolver.getNoiseBiome(qx, qy, qz).is(Biomes.ICE_CAVES)) {
@@ -299,8 +387,7 @@ final class IceCaveLocator {
             outer:
             for (int dx = -2; dx <= span + 2; dx += 4) {
                 for (int dz = -2; dz <= span + 2; dz += 4) {
-                    double t = climate.sample(baseQx + dx, 0, baseQz + dz).temperature() / 10000.0;
-                    if (t <= ICE_CAVES_MAX_TEMPERATURE) {
+                    if (climateAllowsIceCaves(climate.sample(baseQx + dx, 0, baseQz + dz))) {
                         maybe = true;
                         break outer;
                     }
@@ -311,7 +398,16 @@ final class IceCaveLocator {
         }
 
         boolean chunkHasIceCaves(int cx, int cz) {
-            if (!cellMayHaveIceCaves(Math.floorDiv(cx, CELL_CHUNKS), Math.floorDiv(cz, CELL_CHUNKS))) {
+            // A block's stored biome comes from the quarts at most one quart away, all inside the chunk's
+            // cell or the cells around it, so without ice caves there the chunk can't have any.
+            int cellX = Math.floorDiv(cx, CELL_CHUNKS), cellZ = Math.floorDiv(cz, CELL_CHUNKS);
+            boolean near = false;
+            for (int dx = -1; dx <= 1 && !near; dx++) {
+                for (int dz = -1; dz <= 1 && !near; dz++) {
+                    near = !cellPins(this, cellX + dx, cellZ + dz).isEmpty();
+                }
+            }
+            if (!near) {
                 return false;
             }
             return engine.chunkHasBiome(cx, cz, Biomes.ICE_CAVES);

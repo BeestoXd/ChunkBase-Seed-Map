@@ -86,6 +86,37 @@ class IceCaves264Test {
     }
 
     @Test
+    void climateColumnGateNeverHidesIceCaves() {
+        // Every quart column holding ice caves must pass the 2D climate check the cell scan skips columns with.
+        for (long seed : new long[]{SEED, 123456789L, 42L}) {
+            IceCaveLocator.Sim sim = IceCaveLocator.getSim(seed);
+            int iceColumns = 0;
+            for (int qx = -1200; qx < 1200; qx += 7) {
+                for (int qz = -1200; qz < 1200; qz += 7) {
+                    Climate.TargetPoint tp = sim.climate.sample(qx, 0, qz);
+                    if (IceCaveLocator.climateAllowsIceCaves(tp)) {
+                        continue;
+                    }
+                    for (int qy = -15; qy <= 63; qy += 2) {
+                        assertFalse(sim.resolver.getNoiseBiome(qx, qy, qz).is(Biomes.ICE_CAVES),
+                                "seed " + seed + " column " + qx + "," + qz + " was skipped but holds ice caves");
+                    }
+                    iceColumns++;
+                }
+            }
+            assertTrue(iceColumns > 0);
+        }
+    }
+
+    @Test
+    void locateFindsTheNearestIceCavesAndCrevasse() {
+        StructureLocation caves = StructureCalculator.findNearest(SEED, StructureType.ICE_CAVES, 0, 0, 4096);
+        StructureLocation crevasse = StructureCalculator.findNearest(SEED, StructureType.ICE_CREVASSE, 0, 0, 4096);
+        assertEquals(new BlockPos(-1883, -27, 77), new BlockPos(caves.blockX(), caves.blockY(), caves.blockZ()));
+        assertEquals(new BlockPos(-2044, -11, 20), new BlockPos(crevasse.blockX(), crevasse.blockY(), crevasse.blockZ()));
+    }
+
+    @Test
     void crevassesMatchBrittleIceInTheRealWorld() {
         List<StructureLocation> found = IceCaveLocator.findCrevassesInRegion(SEED, -254, -134, -227, -107, () -> false);
         Set<BlockPos> pins = new HashSet<>();
