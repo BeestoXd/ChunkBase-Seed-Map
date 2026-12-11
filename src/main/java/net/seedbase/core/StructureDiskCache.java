@@ -253,8 +253,9 @@ public final class StructureDiskCache {
             return 1;
         }
         return switch (type) {
-            case END_CITY, CAVE, GOLDEN_APPLE -> 4;
-            case OCEAN_RUIN, END_GATEWAY, RAVINE, IRON_VEIN, COPPER_VEIN, DUNGEON -> 3;
+            case GOLDEN_APPLE -> 5;
+            case END_CITY, CAVE, DUNGEON -> 4;
+            case OCEAN_RUIN, END_GATEWAY, RAVINE, IRON_VEIN, COPPER_VEIN, ICE_CREVASSE -> 3;
             default -> 2;
         };
     }

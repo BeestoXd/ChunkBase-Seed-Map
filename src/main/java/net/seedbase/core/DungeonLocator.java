@@ -1,5 +1,6 @@
 package net.seedbase.core;
 
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.Mth;
@@ -431,7 +432,124 @@ public final class DungeonLocator {
         } finally {
             cctx.releaseBufferPool(pool);
         }
+        if (!found.isEmpty()) {
+            confirmWithVanillaReplay(cctx.seed, found, chests);
+        }
         return new TileScanResult(List.copyOf(found), List.copyOf(chests));
+    }
+
+    /**
+     * The scan above is a fast model of MonsterRoomFeature on post-carve terrain. It leaves out features that
+     * run earlier in the chunk (sulfur pools and springs in sulfur_caves, for one) and can't see the room's
+     * own mossy floor and chest rolls change when blocks differ. So every chunk with a dungeon is replayed
+     * with vanilla code (VanillaDecorationReplay): once with its neighbours undecorated and once with all of
+     * them decorated first. Only rooms, mobs and chests that come out the same both times are kept.
+     */
+    private static void confirmWithVanillaReplay(long seed, List<StructureLocation> found, List<DungeonChest> chests) {
+        VanillaDecorationReplay.Engine engine = VanillaDecorationReplay.engine(seed);
+        if (engine == null) return;
+        java.util.Set<Long> chunks = new java.util.LinkedHashSet<>();
+        for (StructureLocation l : found) {
+            chunks.add(CarvedTerrainHelper.packChunkKey(l.chunkX(), l.chunkZ()));
+        }
+        for (long key : chunks) {
+            int cx = (int) (key >> 32);
+            int cz = (int) key;
+            List<StructureLocation> mine = new ArrayList<>();
+            for (StructureLocation l : found) {
+                if (l.chunkX() == cx && l.chunkZ() == cz) mine.add(l);
+            }
+            if (mine.isEmpty()) continue;
+
+            ReplayedRooms alone = replayRooms(engine, cx, cz, false);
+            ReplayedRooms late = replayRooms(engine, cx, cz, true);
+            found.removeAll(mine);
+            for (StructureLocation l : mine) {
+                chests.removeIf(c -> c.blockY() == l.blockY()
+                        && Math.abs(c.blockX() - l.blockX()) <= 3 && Math.abs(c.blockZ() - l.blockZ()) <= 3);
+            }
+            for (var e : alone.mobs().entrySet()) {
+                Integer lateMob = late.mobs().get(e.getKey());
+                if (lateMob == null || !lateMob.equals(e.getValue())) continue;
+                BlockPos p = e.getKey();
+                addCandidate(found, p.getX(), p.getY(), p.getZ(), cx, cz, e.getValue());
+            }
+            for (ReplayedChest c : alone.chests()) {
+                if (late.chests().contains(c) && alone.mobs().containsKey(c.spawner()) && late.mobs().containsKey(c.spawner())
+                        && alone.mobs().get(c.spawner()).equals(late.mobs().get(c.spawner()))) {
+                    chests.add(c.chest());
+                }
+            }
+        }
+    }
+
+    private record ReplayedChest(BlockPos spawner, DungeonChest chest) {}
+
+    private record ReplayedRooms(Map<BlockPos, Integer> mobs, List<ReplayedChest> chests) {}
+
+    /**
+     * Monster rooms vanilla places in chunk (cx, cz) that still hold their spawner once the later
+     * structure steps (strongholds) have run, with the spawner mob and the chests' loot seeds.
+     */
+    private static ReplayedRooms replayRooms(VanillaDecorationReplay.Engine engine, int cx, int cz, boolean neighboursFirst) {
+        int step = GenerationStep.Decoration.UNDERGROUND_STRUCTURES.ordinal();
+        int lastStep = GenerationStep.Decoration.UNDERGROUND_DECORATION.ordinal();
+        java.util.Set<Integer> rooms = java.util.Set.of(
+                engine.featureIndex(step, "monster_room"), engine.featureIndex(step, "monster_room_deep"));
+        VanillaDecorationReplay.Region region = engine.newRegion();
+        if (neighboursFirst) {
+            for (int dx = -1; dx <= 1; dx++) {
+                for (int dz = -1; dz <= 1; dz++) {
+                    if (dx != 0 || dz != 0) {
+                        region.decorate(cx + dx, cz + dz, lastStep, -1, java.util.Set.of(), null);
+                    }
+                }
+            }
+        }
+        List<BlockPos> origins = new ArrayList<>();
+        region.decorate(cx, cz, lastStep, -1, step, rooms, (s, i, pos) -> origins.add(pos));
+        Map<BlockPos, Integer> mobs = new java.util.LinkedHashMap<>();
+        List<ReplayedChest> roomChests = new ArrayList<>();
+        for (BlockPos origin : origins) {
+            if (!region.read(origin.getX(), origin.getY(), origin.getZ()).is(Blocks.SPAWNER)) continue;
+            if (!(region.blockEntity(origin) instanceof net.minecraft.world.level.block.entity.SpawnerBlockEntity spawner)) continue;
+            String id = spawner.saveCustomOnly(engine.ra).getCompoundOrEmpty("SpawnData")
+                    .getCompoundOrEmpty("entity").getStringOr("id", "");
+            int mob = switch (id) {
+                case "minecraft:skeleton" -> 0;
+                case "minecraft:spider" -> 3;
+                case "minecraft:zombie" -> 1;
+                default -> -1;
+            };
+            if (mob < 0) continue;
+            mobs.put(origin, mob);
+            for (int dx = -3; dx <= 3; dx++) {
+                for (int dz = -3; dz <= 3; dz++) {
+                    BlockPos c = origin.offset(dx, 0, dz);
+                    if (region.blockEntity(c) instanceof net.minecraft.world.level.block.entity.RandomizableContainerBlockEntity chest
+                            && region.read(c.getX(), c.getY(), c.getZ()).is(Blocks.CHEST)) {
+                        roomChests.add(new ReplayedChest(origin, new DungeonChest(
+                                c.getX(), c.getY(), c.getZ(), c.getX() >> 4, c.getZ() >> 4, chest.getLootTableSeed())));
+                    }
+                }
+            }
+        }
+        if (!neighboursFirst) {
+            // A room can put its chest in the next chunk over. When that chunk is decorated after this
+            // one, its own structures may overwrite the chest; keep only chests that survive that too.
+            java.util.Set<Long> later = new java.util.LinkedHashSet<>();
+            for (ReplayedChest c : roomChests) {
+                int ccx = c.chest().blockX() >> 4, ccz = c.chest().blockZ() >> 4;
+                if (ccx != cx || ccz != cz) later.add(CarvedTerrainHelper.packChunkKey(ccx, ccz));
+            }
+            for (long key : later) {
+                region.decorate((int) (key >> 32), (int) key, lastStep, -1, java.util.Set.of(), null);
+            }
+            if (!later.isEmpty()) {
+                roomChests.removeIf(c -> !region.read(c.chest().blockX(), c.chest().blockY(), c.chest().blockZ()).is(Blocks.CHEST));
+            }
+        }
+        return new ReplayedRooms(mobs, roomChests);
     }
 
     private static List<GeodePlacement> collectTileGeodes(

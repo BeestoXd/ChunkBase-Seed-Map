@@ -1006,6 +1006,7 @@ class LiveWorld264GroundTruthTest {
                     issue("DUNGEON", "MOB mismatch at " + e.getKey() + " real=" + mob + " mod=" + l.displayName());
                 } else {
                     matched++;
+                    report.add("[dungeon exact] " + e.getKey().x() + "," + e.getKey().y() + "," + e.getKey().z() + " " + mob);
                 }
             }
             for (var e : modD.entrySet()) {
@@ -1014,6 +1015,35 @@ class LiveWorld264GroundTruthTest {
                 }
             }
             counts("DUNGEON", realDungeons.size(), modD.size(), matched);
+        }
+
+        // ---- Dungeon chests: position and loot seed (the seed fixes the loot, golden apples included).
+        // Chests a player or an earlier check already opened carry no LootTable and are skipped.
+        {
+            Map<P, Long> realSeeds = new HashMap<>();
+            for (CompoundTag be : chests) {
+                if (be.getStringOr("LootTable", "").endsWith("simple_dungeon")) {
+                    realSeeds.put(new P(be.getIntOr("x", 0), be.getIntOr("y", 0), be.getIntOr("z", 0)), be.getLongOr("LootTableSeed", 0L));
+                }
+            }
+            if (!realSeeds.isEmpty()) {
+                Map<P, Long> modSeeds = new HashMap<>();
+                for (DungeonLocator.DungeonChest c : DungeonLocator.findDungeonChestsInRegion(SEED, a.minCx, a.minCz, a.maxCx, a.maxCz)) {
+                    if (inner.containsBlock(c.blockX(), c.blockZ())) modSeeds.put(new P(c.blockX(), c.blockY(), c.blockZ()), c.lootSeed());
+                }
+                int real = 0, exact = 0;
+                for (var e : realSeeds.entrySet()) {
+                    if (!inner.containsBlock(e.getKey().x(), e.getKey().z())) continue;
+                    real++;
+                    Long m = modSeeds.get(e.getKey());
+                    if (m != null && m.longValue() == e.getValue()) exact++;
+                    else issue("DUNGEON_CHEST", "real chest " + e.getKey() + " seed " + e.getValue() + " mod " + m);
+                }
+                for (var e : modSeeds.entrySet()) {
+                    if (!realSeeds.containsKey(e.getKey())) issue("DUNGEON_CHEST", "EXTRA mod chest " + e.getKey());
+                }
+                counts("DUNGEON_CHEST", real, modSeeds.size(), exact);
+            }
         }
 
         // ---- Golden apple chest dump (verified against real loot via RCON afterwards)

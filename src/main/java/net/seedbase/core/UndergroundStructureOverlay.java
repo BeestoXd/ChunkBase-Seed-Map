@@ -177,13 +177,15 @@ final class UndergroundStructureOverlay {
     };
 
     /**
-     * Structures that can reach into ice caves floors before {@code ice_crevasse} runs:
-     * mineshafts and trial chambers (UNDERGROUND_STRUCTURES) and strongholds (STRONGHOLDS).
+     * Structures {@link VanillaDecorationReplay} places before underground features: the buried ones whose
+     * pieces reach cave floors and dungeon rooms (UNDERGROUND_STRUCTURES and STRONGHOLDS steps).
      */
-    private static final StructureSpec[] ICE_CAVE_SPECS = {
+    private static final StructureSpec[] REPLAY_SPECS = {
+            new StructureSpec(BuiltinStructures.TRAIL_RUINS, BuiltinStructureSets.TRAIL_RUINS, 6),
             new StructureSpec(BuiltinStructures.MINESHAFT, BuiltinStructureSets.MINESHAFTS, 8),
             new StructureSpec(BuiltinStructures.TRIAL_CHAMBERS, BuiltinStructureSets.TRIAL_CHAMBERS, 9),
-            new StructureSpec(BuiltinStructures.STRONGHOLD, BuiltinStructureSets.STRONGHOLDS, 10)
+            new StructureSpec(BuiltinStructures.STRONGHOLD, BuiltinStructureSets.STRONGHOLDS, 10),
+            new StructureSpec(BuiltinStructures.ANCIENT_CITY, BuiltinStructureSets.ANCIENT_CITIES, 9)
     };
 
     private static final StructureSpec[] POST_STEP3_SPECS = {
@@ -199,7 +201,7 @@ final class UndergroundStructureOverlay {
         final ChunkAccess dummyChunk;
         final List<CompiledSpec> preSpecs;
         final List<CompiledSpec> postSpecs;
-        final List<CompiledSpec> iceSpecs;
+        final List<CompiledSpec> replaySpecs;
 
         private Engine() {
             DirectoryValidator validator = new DirectoryValidator(p -> true);
@@ -249,7 +251,7 @@ final class UndergroundStructureOverlay {
             prewarmTemplates(bundle.ra(), this.templateManager);
             this.preSpecs = compileSpecs(bundle.ra(), PRE_STEP3_SPECS, 0);
             this.postSpecs = compileSpecs(bundle.ra(), POST_STEP3_SPECS, PRE_STEP3_SPECS.length);
-            this.iceSpecs = compileSpecs(bundle.ra(), ICE_CAVE_SPECS, PRE_STEP3_SPECS.length + POST_STEP3_SPECS.length);
+            this.replaySpecs = compileSpecs(bundle.ra(), REPLAY_SPECS, PRE_STEP3_SPECS.length + POST_STEP3_SPECS.length);
         }
 
         private static RepositorySource createProcessorCompatSource() {
@@ -479,15 +481,15 @@ final class UndergroundStructureOverlay {
         return findStarts(engine, engine.postSpecs, cctx, bctx, tileOriginChunkX, tileOriginChunkZ, tileSizeChunks);
     }
 
-    /** Mineshaft, trial chamber and stronghold starts with a piece within one chunk of the given chunk. */
-    static TileStarts findIceCaveStarts(
+    /** Starts of {@link #REPLAY_SPECS} with a piece within one chunk of the given chunk. */
+    static TileStarts findReplayStarts(
             CarvedTerrainHelper.CarvedContext cctx,
             ExactStructureHelper.BiomeContext bctx,
             int chunkX,
             int chunkZ
     ) {
         Engine engine = getEngine();
-        return findStarts(engine, engine.iceSpecs, cctx, bctx, chunkX, chunkZ, 1);
+        return findStarts(engine, engine.replaySpecs, cctx, bctx, chunkX, chunkZ, 1);
     }
 
     /**
