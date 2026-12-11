@@ -148,6 +148,15 @@ final class WorldFeatureLocator {
                 if ((mc.mask & BIT_GEODE) != 0) {
                     buf.clear();
                     locateGeode(cctx, blocks, rand, decSeed, stepLocalMod, originX, originZ, cx, cz, buf);
+                    if (!buf.isEmpty()) {
+                        // Trail ruins and trial chambers are placed in the next step and overwrite a geode
+                        // whose middle they cover; the game then has no geode there.
+                        UndergroundStructureOverlay.TileStarts later =
+                                UndergroundStructureOverlay.findIntersectingStarts(cctx, ctx, cx, cz, 1);
+                        if (!later.isEmpty()) {
+                            buf.removeIf(g -> later.intersectsBox(g.blockX(), g.blockY(), g.blockZ(), g.blockX(), g.blockY(), g.blockZ()));
+                        }
+                    }
                     commitCache(GEODE_CACHE, mc.key, buf, results);
                 }
                 if ((mc.mask & BIT_FOSSIL) != 0) {
@@ -229,9 +238,89 @@ final class WorldFeatureLocator {
         if (gp == null) {
             return;
         }
+        if (!survivesNeighbourGeodes(cctx, blocks, stepOrd, cx, cz, gp)) {
+            return;
+        }
         out.add(new StructureCalculator.StructureLocation(
                 StructureType.AMETHYST_GEODE, gp.centerX(), gp.centerY(), gp.centerZ(), cx, cz
         ));
+    }
+
+    /**
+     * GeodeFeature checks its distribution points (origin + 4..6 on each axis) and gives up when more than
+     * one is air or an invalid block. Two things the terrain model in GeodePlacement misses (issue #15):
+     * packed ice in ice caves, and a neighbouring geode's hollow. Which of two neighbouring chunks is
+     * decorated first is not fixed by the seed, so a geode is kept only if it also forms when every
+     * neighbouring geode is placed before it.
+     */
+    private static boolean survivesNeighbourGeodes(
+            CarvedTerrainHelper.CarvedContext cctx,
+            CarvedTerrainHelper.BlockStateLookup blocks,
+            int stepOrd,
+            int cx,
+            int cz,
+            CarvedTerrainHelper.GeodePlacement gp
+    ) {
+        int minY = cctx.ngs.noiseSettings().minY();
+        int maxY = minY + cctx.ngs.noiseSettings().height() - 1;
+        // Ice caves fill their bands with packed ice, which GeodeFeature refuses like water or lava, but the
+        // post-carve terrain model above only knows stone. In cold cells read the points from the exact
+        // vanilla terrain (material rules included) instead.
+        CarvedTerrainHelper.BlockStateLookup pointBlocks = blocks;
+        IceCaveLocator.Sim ice = IceCaveLocator.getSim(cctx.seed);
+        if (ice != null && ice.cellMayHaveIceCaves(Math.floorDiv(cx, IceCaveLocator.CELL_CHUNKS), Math.floorDiv(cz, IceCaveLocator.CELL_CHUNKS))) {
+            pointBlocks = (x, y, z) -> ice.engine.terrainChunk(x >> 4, z >> 4).getBlockState(new net.minecraft.core.BlockPos(x, y, z));
+        }
+        int invalid = 0;
+        boolean[] pointInvalid = new boolean[gp.px().length];
+        for (int i = 0; i < gp.px().length; i++) {
+            pointInvalid[i] = gp.py()[i] < minY || gp.py()[i] > maxY
+                    || CarvedTerrainHelper.isGeodeInvalidBlock(pointBlocks.getBlock(gp.px()[i], gp.py()[i], gp.pz()[i]));
+            if (pointInvalid[i]) invalid++;
+        }
+        if (invalid > 1) {
+            return false;
+        }
+        WorldgenRandom nr = new WorldgenRandom(new XoroshiroRandomSource(0L));
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                if (dx == 0 && dz == 0) continue;
+                int ncx = cx + dx, ncz = cz + dz;
+                long seed = nr.setDecorationSeed(cctx.seed, ncx << 4, ncz << 4);
+                nr.setFeatureSeed(seed, cctx.idxAmethystGeode, stepOrd);
+                if (nr.nextFloat() >= 1.0f / 24.0f) continue;
+                int nx = (ncx << 4) + nr.nextInt(16);
+                int nz = (ncz << 4) + nr.nextInt(16);
+                int ny = Mth.randomBetweenInclusive(nr, -58, 30);
+                // A geode reaches at most a few blocks past its points, so origins more than 16 apart on any
+                // axis can't touch each other's check points.
+                if (Math.abs(nx - gp.originX()) > 16 || Math.abs(ny - gp.originY()) > 16 || Math.abs(nz - gp.originZ()) > 16) continue;
+                CarvedTerrainHelper.GeodePlacement other = CarvedTerrainHelper.GeodePlacement.evaluate(cctx, nr, nx, ny, nz, blocks);
+                if (other == null || pointBlocks != blocks && invalidPoints(other, pointBlocks, minY, maxY) > 1) continue;
+                for (int i = 0; i < gp.px().length; i++) {
+                    if (!pointInvalid[i] && other.classifyBlock(cctx.geodeNoise, gp.px()[i], gp.py()[i], gp.pz()[i]) == CarvedTerrainHelper.GEODE_AIR) {
+                        pointInvalid[i] = true;
+                        if (++invalid > 1) {
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    private static int invalidPoints(
+            CarvedTerrainHelper.GeodePlacement gp, CarvedTerrainHelper.BlockStateLookup blocks, int minY, int maxY
+    ) {
+        int n = 0;
+        for (int i = 0; i < gp.px().length; i++) {
+            if (gp.py()[i] < minY || gp.py()[i] > maxY
+                    || CarvedTerrainHelper.isGeodeInvalidBlock(blocks.getBlock(gp.px()[i], gp.py()[i], gp.pz()[i]))) {
+                n++;
+            }
+        }
+        return n;
     }
 
     private static void locateFossil(
