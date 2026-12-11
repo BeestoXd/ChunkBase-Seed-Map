@@ -310,10 +310,57 @@ public final class BiomeMapProvider {
         }
     }
 
+    private record SurfaceBiomeEntry(long seed, StructureType.Dimension dim, int x, int z, String id) {}
+
+    private volatile SurfaceBiomeEntry lastSurfaceBiome = null;
+
+    /**
+     * Per-block biome as the game stores and reports it: {@code BiomeManager#getBiome} (seeded fuzzy zoom of
+     * the noise biomes) at the generated surface. Costs one height query, so it is meant for single positions
+     * such as the cursor readout, not for whole map tiles.
+     */
+    public String getExactSurfaceBiomeIdentifier(int blockX, int blockZ) {
+        NoiseBiomeResolver resolver = this.activeResolver;
+        NoiseBasedChunkGenerator gen = this.activeGenerator;
+        RandomState rs = this.activeRandomState;
+        StructureType.Dimension dim = this.cachedDimension;
+        long seed = this.cachedSeed;
+        if (!initialized || resolver == null) {
+            return null;
+        }
+        SurfaceBiomeEntry last = lastSurfaceBiome;
+        if (last != null && last.seed() == seed && last.dim() == dim && last.x() == blockX && last.z() == blockZ) {
+            return last.id();
+        }
+        try {
+            int y = (dim == StructureType.Dimension.OVERWORLD) ? 256 : 64;
+            if (dim == StructureType.Dimension.OVERWORLD && gen != null && rs != null) {
+                LevelHeightAccessor heightAcc = LevelHeightAccessor.create(gen.getMinY(), gen.getGenDepth());
+                y = gen.getFirstFreeHeight(blockX, blockZ, Heightmap.Types.WORLD_SURFACE_WG, heightAcc, rs);
+            }
+            net.minecraft.world.level.biome.BiomeManager mgr = new net.minecraft.world.level.biome.BiomeManager(
+                    resolver::getNoiseBiome, net.minecraft.world.level.biome.BiomeManager.obfuscateSeed(seed)
+            );
+            String id = mgr.getBiome(new net.minecraft.core.BlockPos(blockX, y, blockZ))
+                    .unwrapKey().map(k -> k.identifier().getPath()).orElse(null);
+            lastSurfaceBiome = new SurfaceBiomeEntry(seed, dim, blockX, blockZ, id);
+            return id;
+        } catch (Exception e) {
+            return getBiomeIdentifier(blockX, blockZ);
+        }
+    }
+
+    public String getExactSurfaceBiomeName(int blockX, int blockZ) {
+        return formatBiomeName(getExactSurfaceBiomeIdentifier(blockX, blockZ));
+    }
+
     private final java.util.concurrent.ConcurrentHashMap<String, String> formattedBiomeNames = new java.util.concurrent.ConcurrentHashMap<>();
 
     public String getBiomeName(int blockX, int blockZ) {
-        String path = getBiomeIdentifier(blockX, blockZ);
+        return formatBiomeName(getBiomeIdentifier(blockX, blockZ));
+    }
+
+    public String formatBiomeName(String path) {
         if (path == null) {
             return null;
         }

@@ -122,6 +122,7 @@ final class CarverLocator {
         if (rockHit == null) {
             return Optional.empty();
         }
+        rockHit = snapToOpenCarvedVoxel(worldSeed, biomeCtx, rockHit);
         return Optional.of(new StructureCalculator.StructureLocation(
                 StructureType.RAVINE, rockHit.getX(), rockHit.getY(), rockHit.getZ(), cx, cz
         ));
@@ -401,6 +402,47 @@ final class CarverLocator {
         return null;
     }
 
+    private static final int SNAP_RADIUS = 4;
+
+    /**
+     * Vanilla carvers only open a voxel when the chunk aquifer allows it
+     * ({@code Aquifer#computeSubstance(ctx, 0.0)} non-null); barrier voxels stay as rock.
+     * A pin on such a barrier is moved to the nearest voxel that is carved and open after carving.
+     */
+    private static BlockPos snapToOpenCarvedVoxel(long worldSeed, ExactStructureHelper.BiomeContext biomeCtx, BlockPos pin) {
+        HolderLookup.Provider lookup = BiomeMapProvider.getInstance().getRegistryLookup();
+        if (biomeCtx == null || lookup == null) {
+            return pin;
+        }
+        CarvedTerrainHelper.CarvedContext cctx = CarvedTerrainHelper.getOrCreateContext(
+                worldSeed, biomeCtx.randomState(), biomeCtx.generator(), lookup
+        );
+        try (CarvedTerrainHelper.ChunkAquiferCache aq = new CarvedTerrainHelper.ChunkAquiferCache(cctx.rs, cctx.ngs)) {
+            if (aq.isCarvedNonSolidOrAir(pin.getX(), pin.getY(), pin.getZ())) {
+                return pin;
+            }
+            CarvedTerrainHelper.ChunkCarveCache carve = new CarvedTerrainHelper.ChunkCarveCache(cctx);
+            BlockPos best = null;
+            int bestD2 = Integer.MAX_VALUE;
+            int minY = biomeCtx.heightAcc().getMinY() + 1;
+            for (int dx = -SNAP_RADIUS; dx <= SNAP_RADIUS; dx++) {
+                for (int dy = -SNAP_RADIUS; dy <= SNAP_RADIUS; dy++) {
+                    for (int dz = -SNAP_RADIUS; dz <= SNAP_RADIUS; dz++) {
+                        int d2 = dx * dx + dy * dy + dz * dz;
+                        if (d2 >= bestD2) continue;
+                        int x = pin.getX() + dx, y = pin.getY() + dy, z = pin.getZ() + dz;
+                        if (y < minY) continue;
+                        if (carve.isCarved(x, y, z) && aq.isCarvedNonSolidOrAir(x, y, z)) {
+                            best = new BlockPos(x, y, z);
+                            bestD2 = d2;
+                        }
+                    }
+                }
+            }
+            return best != null ? best : pin;
+        }
+    }
+
     private static int countCarvedNeighbors(BitSet carvedBits, int code, int x, int z, int yOff, int ySpan) {
         int nbrs = 0;
         if (x > 0 && carvedBits.get(code - 1)) nbrs++;
@@ -535,6 +577,9 @@ final class CarverLocator {
                                     wgc, biomeCtx, surfSampler, cslCache, ofCache, rand
                             );
                         }
+                    }
+                    if (hit != null) {
+                        hit = snapToOpenCarvedVoxel(worldSeed, biomeCtx, hit);
                     }
                     computed = (hit != null)
                             ? Optional.of(new StructureCalculator.StructureLocation(

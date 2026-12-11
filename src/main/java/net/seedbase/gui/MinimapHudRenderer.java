@@ -214,7 +214,19 @@ public class MinimapHudRenderer implements HudElement {
         context.fill(mapX, infoY, mapX + font.width(coordStr) + 6, infoY + 10, 0x80000000);
         context.text(font, Component.literal("§f" + coordStr), mapX + 3, infoY + 1, 0xFFFFFFFF, true);
 
-        String biomeName = (seed != 0L) ? BiomeMapProvider.getInstance().getBiomeName(client.player.getBlockX(), client.player.getBlockZ()) : null;
+        String biomeName = null;
+        if (seed != 0L) {
+            // The loaded client chunk carries the exact per-block biome the server generated.
+            net.minecraft.core.BlockPos playerPos = client.player.blockPosition();
+            if (client.level != null && client.level.hasChunkAt(playerPos)) {
+                biomeName = BiomeMapProvider.getInstance().formatBiomeName(
+                        client.level.getBiome(playerPos).unwrapKey().map(k -> k.identifier().getPath()).orElse(null)
+                );
+            }
+            if (biomeName == null) {
+                biomeName = BiomeMapProvider.getInstance().getExactSurfaceBiomeName(client.player.getBlockX(), client.player.getBlockZ());
+            }
+        }
         if (biomeName != null) {
             int biomeY = infoY + 11;
             context.fill(mapX, biomeY, mapX + font.width(biomeName) + 6, biomeY + 10, 0x80000000);

@@ -47,9 +47,22 @@ public final class OreVeinLocator {
         final Noise nGap;
         final PositionalRandomFactory oreRand;
         final DensitySampler finalSampler;
+        final NoiseBasedChunkGenerator generator;
+        final net.minecraft.world.level.LevelHeightAccessor heightAcc;
+        private final java.util.Map<Long, net.minecraft.world.level.levelgen.NoiseColumn> baseColumns =
+                new java.util.LinkedHashMap<>(256, 0.75f, true) {
+                    @Override
+                    protected boolean removeEldestEntry(java.util.Map.Entry<Long, net.minecraft.world.level.levelgen.NoiseColumn> e) {
+                        return size() > 256;
+                    }
+                };
 
         VeinContext(RandomState rs, NoiseBasedChunkGenerator generator) {
             this.rs = rs;
+            this.generator = generator;
+            this.heightAcc = generator != null
+                    ? net.minecraft.world.level.LevelHeightAccessor.create(generator.getMinY(), generator.getGenDepth())
+                    : null;
             this.nVein = rs.getOrCreateNoise(Noises.ORE_VEININESS);
             this.nA = rs.getOrCreateNoise(Noises.ORE_VEIN_A);
             this.nB = rs.getOrCreateNoise(Noises.ORE_VEIN_B);
@@ -58,6 +71,22 @@ public final class OreVeinLocator {
             this.finalSampler = (generator != null && generator.generatorSettings().is(NoiseGeneratorSettings.OVERWORLD))
                     ? rs.getSampler(generator.generatorSettings().value().noiseRouter().finalDensity())
                     : null;
+        }
+
+        /** Pre-carve noise block: density plus aquifer, as vanilla fills the chunk before material rules. */
+        boolean isBaseSolid(int x, int y, int z) {
+            long key = (((long) x) << 32) ^ (z & 0xFFFFFFFFL);
+            net.minecraft.world.level.levelgen.NoiseColumn col;
+            synchronized (baseColumns) {
+                col = baseColumns.get(key);
+            }
+            if (col == null) {
+                col = generator.getBaseColumn(x, z, heightAcc, rs);
+                synchronized (baseColumns) {
+                    baseColumns.put(key, col);
+                }
+            }
+            return col.isSolid(y);
         }
     }
 
@@ -503,8 +532,19 @@ public final class OreVeinLocator {
         return cells;
     }
 
+    /**
+     * Picks the nearest exact vein ore block to the cell estimate. Carvers run after the noise fill and
+     * remove vein ore, so carved voxels are skipped to keep the pin on a block that survives in the world.
+     */
     private static int[] snapToExactOreBlock(int px, int py, int pz, boolean isIron, VeinContext ctx) {
-        if (isExactSolidOre(px, py, pz, isIron, ctx)) {
+        CarvedTerrainHelper.ChunkCarveCache carve = null;
+        var lookup = BiomeMapProvider.getInstance().getRegistryLookup();
+        if (ctx.generator != null && lookup != null) {
+            carve = new CarvedTerrainHelper.ChunkCarveCache(
+                    CarvedTerrainHelper.getOrCreateContext(ctx.rs.seed(), ctx.rs, ctx.generator, lookup)
+            );
+        }
+        if (isPinnableOre(px, py, pz, isIron, ctx, carve)) {
             return new int[]{px, py, pz};
         }
         int bestX = 0, bestY = 0, bestZ = 0;
@@ -517,7 +557,7 @@ public final class OreVeinLocator {
                         if (d2 >= bestDistSq) {
                             continue;
                         }
-                        if (isExactSolidOre(px + ox, py + oy, pz + oz, isIron, ctx)) {
+                        if (isPinnableOre(px + ox, py + oy, pz + oz, isIron, ctx, carve)) {
                             bestDistSq = d2;
                             bestX = px + ox;
                             bestY = py + oy;
@@ -528,6 +568,10 @@ public final class OreVeinLocator {
             }
         }
         return (bestDistSq != Integer.MAX_VALUE) ? new int[]{bestX, bestY, bestZ} : null;
+    }
+
+    private static boolean isPinnableOre(int x, int y, int z, boolean isIron, VeinContext ctx, CarvedTerrainHelper.ChunkCarveCache carve) {
+        return isExactSolidOre(x, y, z, isIron, ctx) && (carve == null || !carve.isCarved(x, y, z));
     }
 
     static boolean isExactSolidOre(long worldSeed, int x, int y, int z, boolean isIron) {
@@ -581,7 +625,11 @@ public final class OreVeinLocator {
 
     private static boolean isSolidStone(int x, int y, int z, VeinContext ctx) {
         if (ctx.finalSampler != null) {
-            return ctx.finalSampler.sampleValue(SamplerContext.EMPTY_UNCACHED, x, y, z) > 0.0f;
+            if (ctx.finalSampler.sampleValue(SamplerContext.EMPTY_UNCACHED, x, y, z) > 0.0f) {
+                return true;
+            }
+            // Aquifer barriers keep negative-density voxels solid, and the ore vein material rule still applies there.
+            return ctx.generator != null && ctx.isBaseSolid(x, y, z);
         }
         return y < BiomeMapProvider.getInstance().getHeight(x, z);
     }
