@@ -1069,7 +1069,7 @@ class LiveWorld264GroundTruthTest {
                 + modBy.get(StructureType.GOLDEN_APPLE).size() + " mod golden apples to " + dumpDir.toAbsolutePath());
 
         // ---- Geodes
-        matchClusters(w, "AMETHYST_GEODE", cluster(amethyst, 2), modBy.get(StructureType.AMETHYST_GEODE), inner, 1, 8);
+        compareGeodes(amethyst, modBy.get(StructureType.AMETHYST_GEODE), inner);
         // ---- Fossils
         matchClusters(w, "FOSSIL", cluster(bone, 2).stream().filter(c -> !insideStructure(c)).toList(),
                 modBy.get(StructureType.FOSSIL), inner, 6, 8);
@@ -1106,6 +1106,55 @@ class LiveWorld264GroundTruthTest {
             }
         }
         return best == null ? "" : String.format(" (nearest other: %s d=%.1f)", best, bd);
+    }
+
+    /**
+     * Geodes can touch, and then their amethyst shells form one connected cluster whose centre sits between
+     * them (issue #15). Score each predicted geode by the amethyst blocks closest to it instead: every
+     * amethyst block goes to the nearest pin within GEODE_REACH, a pin backed by at least GEODE_MIN_BLOCKS
+     * of them is a real geode, and amethyst left over forms the real geodes no pin explains.
+     */
+    static final double GEODE_REACH = 10.0;
+    static final int GEODE_MIN_BLOCKS = 40;
+
+    static void compareGeodes(Set<P> amethyst, List<StructureLocation> mod, Area inner) {
+        Map<StructureLocation, Integer> backing = new HashMap<>();
+        Set<P> unexplained = new HashSet<>();
+        for (P p : amethyst) {
+            StructureLocation best = null;
+            double bd = GEODE_REACH;
+            for (StructureLocation l : mod) {
+                double d = p.dist(l.blockX(), l.blockY(), l.blockZ());
+                if (d <= bd) {
+                    bd = d;
+                    best = l;
+                }
+            }
+            if (best == null) unexplained.add(p);
+            else backing.merge(best, 1, Integer::sum);
+        }
+        int modIn = 0, matched = 0;
+        for (StructureLocation l : mod) {
+            if (!inner.contains(l.chunkX(), l.chunkZ())) continue;
+            modIn++;
+            int n = backing.getOrDefault(l, 0);
+            if (n >= GEODE_MIN_BLOCKS) {
+                matched++;
+            } else {
+                issue("AMETHYST_GEODE", String.format("EXTRA mod geode at (%d,%d,%d) with %d amethyst blocks nearby",
+                        l.blockX(), l.blockY(), l.blockZ(), n));
+            }
+        }
+        int missing = 0;
+        for (Cluster c : cluster(unexplained, 2)) {
+            P ctr = c.center();
+            if (c.pts().size() < GEODE_MIN_BLOCKS || !inner.containsBlock(ctr.x(), ctr.z())) continue;
+            missing++;
+            issue("AMETHYST_GEODE", "MISSING real geode around " + ctr + " size=" + c.pts().size());
+        }
+        counts("AMETHYST_GEODE", matched + missing, modIn, matched);
+        out(String.format("[AMETHYST_GEODE] pins(inner)=%d backed by real amethyst=%d; real geodes with no pin=%d",
+                modIn, matched, missing));
     }
 
     static void matchClusters(World w, String type, List<Cluster> clusters, List<StructureLocation> mod, Area inner, int minSize, double tol) {
