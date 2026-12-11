@@ -24,7 +24,7 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * Exact vanilla 26.3 End City predictor replicating {@code EndCityStructure} and {@code EndCityPieces}
+ * Exact vanilla 26.4 End City predictor replicating {@code EndCityStructure} and {@code EndCityPieces}
  * to classify {@code End City (with ship)} and {@code End City (without ship)}.
  */
 public final class EndCityLocator {
@@ -90,7 +90,7 @@ public final class EndCityLocator {
                     blockLookup, Identifier.withDefaultNamespace("end_city/" + name)
             );
             if (tpl == null) {
-                tpl = new StructureTemplate();
+                tpl = StructureTemplate.EMPTY;
             }
             BlockIgnoreProcessor proc = overwrite
                     ? BlockIgnoreProcessor.STRUCTURE_BLOCK

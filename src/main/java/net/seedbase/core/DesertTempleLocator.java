@@ -7,7 +7,7 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * Exact vanilla 26.3 Desert Temple (Desert Pyramid) locator.
+ * Exact vanilla 26.4 Desert Temple (Desert Pyramid) locator.
  * Replicates {@code DesertPyramidStructure} ({@code SinglePieceStructure} 21x21):
  * center {@code #minecraft:has_structure/desert_pyramid} column check,
  * 4-corner {@code WORLD_SURFACE_WG} lowest-Y >= sea level (63) validation, and

@@ -13,7 +13,7 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * Exact vanilla 26.3 Pillager Outpost locator.
+ * Exact vanilla 26.4 Pillager Outpost locator.
  * Enforces the 0.2 legacy_type_1 frequency check, 10-chunk Village exclusion zone,
  * Jigsaw base_plate rotation/center projection onto WORLD_SURFACE_WG, and exact
  * #minecraft:has_structure/pillager_outpost biome validation.

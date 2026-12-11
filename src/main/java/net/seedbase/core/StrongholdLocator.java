@@ -27,7 +27,7 @@ import java.util.Set;
 import java.util.function.Predicate;
 
 /**
- * Exact vanilla 26.3 Stronghold Portal-Room locator.
+ * Exact vanilla 26.4 Stronghold Portal-Room locator.
  * Replicates ConcentricRingsStructurePlacement generation (including 112-block search in
  * #minecraft:stronghold_biased_to biomes), simulates StrongholdPieces layout, and targets
  * the exact center block of the 3x3 End Portal frame inside the Portal Room.
@@ -43,7 +43,7 @@ public final class StrongholdLocator {
     private static final int MAX_PORTAL_CACHE = 1024;
     private static final int MAX_RING_CACHE = 4;
 
-    // #minecraft:stronghold_biased_to from Minecraft 26.3
+    // #minecraft:stronghold_biased_to from Minecraft 26.4
     private static final Set<String> STRONGHOLD_BIASED_TO = Set.of(
             "plains", "sunflower_plains", "snowy_plains", "ice_spikes", "desert",
             "forest", "flower_forest", "birch_forest", "dark_forest", "pale_garden",
@@ -53,7 +53,7 @@ public final class StrongholdLocator {
             "jungle", "sparse_jungle", "bamboo_jungle", "badlands", "eroded_badlands",
             "wooded_badlands", "meadow", "cherry_grove", "grove", "snowy_slopes",
             "frozen_peaks", "jagged_peaks", "stony_peaks", "mushroom_fields",
-            "dripstone_caves", "lush_caves", "sulfur_caves"
+            "dripstone_caves", "lush_caves", "sulfur_caves", "ice_caves"
     );
 
     private static final Predicate<Holder<Biome>> BIASED_PREDICATE =

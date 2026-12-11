@@ -8,7 +8,7 @@ import java.util.Set;
 import java.util.function.Function;
 
 /**
- * Exact vanilla 26.3 Jigsaw locators for Abandoned Camp, Trial Chambers, and Trail Ruins.
+ * Exact vanilla 26.4 Jigsaw locators for Abandoned Camp, Trial Chambers, and Trail Ruins.
  */
 final class VanillaJigsawLocators {
     private static final String CAMP_PREFIX = "abandoned_camp_";
@@ -30,7 +30,8 @@ final class VanillaJigsawLocators {
             "stony_peaks", "frozen_river", "river", "ice_spikes", "dappled_forest",
             "old_growth_pine_taiga", "sunflower_plains", "old_growth_birch_forest",
             "sparse_jungle", "bamboo_jungle", "eroded_badlands", "windswept_savanna",
-            "cherry_grove", "frozen_peaks", "dripstone_caves", "lush_caves", "sulfur_caves"
+            "cherry_grove", "frozen_peaks", "dripstone_caves", "lush_caves", "sulfur_caves",
+            "ice_caves"
     );
 
     private static final Map<ExactStructureHelper.ChunkSeedKey, Optional<StructureCalculator.StructureLocation>> CAMP_CACHE =
@@ -60,7 +61,7 @@ final class VanillaJigsawLocators {
         return locateCached(TRIAL_CACHE, StructureType.TRIAL_CHAMBER, worldSeed, trialSet, chunkX, chunkZ, variant ->
                 "trial_chambers".equals(variant)
                         ? new JigsawStructureLocator.JigsawRule(
-                                "trial_chambers/chamber/end", -40, -20, false, null, TRIAL_CHAMBER_BIOMES::contains
+                                "trial_chambers/chamber/end", -40, -20, 10, false, null, TRIAL_CHAMBER_BIOMES::contains
                         )
                         : null
         );

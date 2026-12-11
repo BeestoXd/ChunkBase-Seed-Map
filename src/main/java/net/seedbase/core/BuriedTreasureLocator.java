@@ -11,7 +11,7 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * Exact vanilla 26.3 Buried Treasure locator.
+ * Exact vanilla 26.4 Buried Treasure locator.
  * Replicates {@code buried_treasures} ({@code spacing=1, separation=0},
  * {@code legacy_type_2} arbitrary-salt {@code 10387320} {@code frequency=0.01f},
  * {@code locate_offset=[9, 0, 9]}) and {@code BuriedTreasureStructure}
@@ -102,21 +102,20 @@ public final class BuriedTreasureLocator {
         int surfaceDepth = (int) (surfNoise * 2.75 + 3.0 + randJitter * 0.25);
 
         float rawPrelim = rs.samplersWithContext(net.minecraft.world.level.levelgen.densityfunction.SamplerContext.EMPTY_UNCACHED)
-                .sampleValue(rs.surfaceSystem().preliminarySurfaceFunction(), x, 0, z);
+                .sampleValue(rs.materialSystem().preliminarySurfaceFunction(), x, 0, z);
         int prelimY = net.minecraft.util.Mth.floor(rawPrelim) + surfaceDepth - 8;
 
-        net.minecraft.world.level.NoiseColumn col = gen.getBaseColumn(x, z, height, rs);
-        int wgSurf = gen.getBaseHeight(x, z, net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE_WG, height, rs);
+        net.minecraft.world.level.levelgen.NoiseColumn col = gen.getBaseColumn(x, z, height, rs);
+        int wgSurf = gen.getFirstFreeHeight(x, z, net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE_WG, height, rs);
         int topStart = Math.min(maxY - 1, Math.max(minY, wgSurf + 1));
 
         int stoneDepthAbove = 0;
         int waterHeight = Integer.MIN_VALUE;
         for (int y = topStart; y >= minY; y--) {
-            net.minecraft.world.level.block.state.BlockState b = col.getBlock(y);
-            if (b.isAir()) {
+            if (col.isEmpty(y)) {
                 stoneDepthAbove = 0;
                 waterHeight = Integer.MIN_VALUE;
-            } else if (!b.getFluidState().isEmpty()) {
+            } else if (!col.isSolid(y)) {
                 if (waterHeight == Integer.MIN_VALUE) {
                     waterHeight = y + 1;
                 }
@@ -125,8 +124,7 @@ public final class BuriedTreasureLocator {
                 boolean abovePrelim = y >= prelimY;
                 boolean notUnderDeepWater = waterHeight == Integer.MIN_VALUE
                         || (y + stoneDepthAbove >= waterHeight - 6 - surfaceDepth);
-                boolean onCeiling = (y - 1 >= minY)
-                        && (col.getBlock(y - 1).isAir() || !col.getBlock(y - 1).getFluidState().isEmpty());
+                boolean onCeiling = (y - 1 >= minY) && !col.isSolid(y - 1);
                 if (abovePrelim && notUnderDeepWater && stoneDepthAbove <= 1 + surfaceDepth) {
                     if (onCeiling) {
                         return Math.max(minY, y + 1);

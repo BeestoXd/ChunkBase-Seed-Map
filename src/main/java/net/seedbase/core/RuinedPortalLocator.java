@@ -12,13 +12,13 @@ import net.minecraft.util.RandomSource;
 import net.minecraft.util.Util;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LevelHeightAccessor;
-import net.minecraft.world.level.NoiseColumn;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.LegacyRandomSource;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
+import net.minecraft.world.level.levelgen.NoiseColumn;
 import net.minecraft.world.level.levelgen.RandomState;
 import net.minecraft.world.level.levelgen.WorldgenRandom;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
@@ -55,6 +55,10 @@ final class RuinedPortalLocator {
 
     private RuinedPortalLocator() {}
 
+    static void clearCache() {
+        CACHE.clear();
+    }
+
     private static synchronized void ensureTemplatesLoaded() {
         if (templatesLoaded) return;
         var lookup = BiomeMapProvider.getInstance().getRegistryLookup();
@@ -74,8 +78,7 @@ final class RuinedPortalLocator {
             try (InputStream is = RuinedPortalLocator.class.getClassLoader().getResourceAsStream(path)) {
                 if (is == null) continue;
                 CompoundTag tag = NbtIo.readCompressed(is, NbtAccounter.unlimitedHeap());
-                StructureTemplate tpl = new StructureTemplate();
-                tpl.load(blockGetter, tag);
+                StructureTemplate tpl = StructureTemplate.load(blockGetter, tag);
                 TEMPLATES.put(name, tpl);
             } catch (Throwable ignored) {}
         }
@@ -250,8 +253,7 @@ final class RuinedPortalLocator {
     }
 
     private static boolean isCornerSolid(NoiseColumn col, int y, boolean needDry) {
-        var st = col.getBlock(y);
-        return needDry ? (!st.isAir() && st.getFluidState().isEmpty()) : !st.isAir();
+        return needDry ? col.isSolid(y) : !col.isEmpty(y);
     }
 
     private static boolean isBiomeValidForVariant(String variant, String biome) {
@@ -274,7 +276,7 @@ final class RuinedPortalLocator {
                     || biome.equals("forest") || biome.equals("flower_forest") || biome.equals("birch_forest") || biome.equals("old_growth_birch_forest")
                     || biome.equals("dappled_forest") || biome.equals("dark_forest") || biome.equals("pale_garden") || biome.equals("grove")
                     || biome.equals("mushroom_fields") || biome.equals("ice_spikes")
-                    || biome.equals("dripstone_caves") || biome.equals("lush_caves") || biome.equals("sulfur_caves")
+                    || biome.equals("dripstone_caves") || biome.equals("lush_caves") || biome.equals("sulfur_caves") || biome.equals("ice_caves")
                     || biome.equals("savanna") || biome.equals("snowy_plains") || biome.equals("plains") || biome.equals("sunflower_plains");
             default -> false;
         };

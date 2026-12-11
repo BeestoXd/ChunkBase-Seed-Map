@@ -20,7 +20,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Accurate Minecraft 26.3 Ore Vein locator using the data-driven
+ * Accurate Minecraft 26.4 Ore Vein locator using the data-driven
  * {@code overworld/ore_vein/*} density rules, trilinear {@code (4, 8, 4)}
  * interpolation bounds, exact gap/richness RNG, and solid stone checks.
  */
@@ -466,7 +466,7 @@ public final class OreVeinLocator {
                                 if (r.nextFloat() > 0.7f) {
                                     continue;
                                 }
-                                float rich = Mth.clamp(Math.abs(tog), 0.4f, 0.6f) - 0.3f;
+                                float rich = Math.clamp(Math.abs(tog), 0.4f, 0.6f) - 0.3f;
                                 if (r.nextFloat() >= rich) {
                                     continue;
                                 }
@@ -530,26 +530,46 @@ public final class OreVeinLocator {
         return (bestDistSq != Integer.MAX_VALUE) ? new int[]{bestX, bestY, bestZ} : null;
     }
 
+    static boolean isExactSolidOre(long worldSeed, int x, int y, int z, boolean isIron) {
+        BiomeMapProvider provider = BiomeMapProvider.getInstance();
+        RandomState rs;
+        NoiseBasedChunkGenerator generator;
+        synchronized (provider) {
+            if (!provider.ensureReady(worldSeed, StructureType.Dimension.OVERWORLD)) {
+                return false;
+            }
+            rs = provider.getRandomState();
+            generator = provider.getActiveGenerator();
+        }
+        if (rs == null || generator == null) {
+            return false;
+        }
+        return isExactSolidOre(x, y, z, isIron, new VeinContext(rs, generator));
+    }
+
     public static boolean isExactSolidOre(int x, int y, int z, boolean isIron, VeinContext ctx) {
         if (isIron ? (y < -60 || y >= -8) : (y < 0 || y >= 50)) {
             return false;
         }
         float tog = interp(ctx.nVein, x, y, z, 1.5, 1.5, 0.0f);
-        float th = isIron ? ironThresh(y) : copperThresh(y);
-        if (isIron ? (-tog < th) : (tog < th)) {
+        if (tog >= -0.4f && tog < 0.4f) {
             return false;
         }
-        if (Math.abs(interp(ctx.nA, x, y, z, 4.0, 4.0, 1.0f)) > 0.08f) {
+        if (isIron ? !passesIronToggle(tog, y) : !passesCopperToggle(tog, y)) {
             return false;
         }
-        if (Math.abs(interp(ctx.nB, x, y, z, 4.0, 4.0, 1.0f)) > 0.08f) {
+        float maxAb = Math.max(
+                Math.abs(interp(ctx.nA, x, y, z, 4.0, 4.0, 1.0f)),
+                Math.abs(interp(ctx.nB, x, y, z, 4.0, 4.0, 1.0f))
+        );
+        if ((0.08f - maxAb) < 0.0f) {
             return false;
         }
         RandomSource r = ctx.oreRand.at(x, y, z);
         if (r.nextFloat() > 0.7f) {
             return false;
         }
-        float rich = Mth.clamp(Math.abs(tog), 0.4f, 0.6f) - 0.3f;
+        float rich = Math.clamp(Math.abs(tog), 0.4f, 0.6f) - 0.3f;
         if (r.nextFloat() >= rich) {
             return false;
         }
@@ -566,13 +586,23 @@ public final class OreVeinLocator {
         return y < BiomeMapProvider.getInstance().getHeight(x, z);
     }
 
+    private static boolean passesIronToggle(float tog, int y) {
+        float edge = Math.clamp(Math.min(-8.0f - y, y - (-60.0f)), 0.0f, 20.0f);
+        return ((-tog - 0.4f) + (edge * 0.01f + (-0.2f))) >= 0.0f;
+    }
+
+    private static boolean passesCopperToggle(float tog, int y) {
+        float edge = Math.clamp(Math.min(50.0f - y, (float) y), 0.0f, 20.0f);
+        return ((tog - 0.4f) + (edge * 0.01f + (-0.2f))) >= 0.0f;
+    }
+
     private static float ironThresh(int y) {
-        float edge = Mth.clamp(Math.min(-8 - y, y + 60), 0, 20);
+        float edge = Math.clamp(Math.min(-8 - y, y + 60), 0, 20);
         return 0.6f - edge * 0.01f;
     }
 
     private static float copperThresh(int y) {
-        float edge = Mth.clamp(Math.min(50 - y, y), 0, 20);
+        float edge = Math.clamp(Math.min(50 - y, y), 0, 20);
         return 0.6f - edge * 0.01f;
     }
 
@@ -604,13 +634,16 @@ public final class OreVeinLocator {
             float c000, float c100, float c010, float c110,
             float c001, float c101, float c011, float c111
     ) {
-        float x00 = c000 + fx * (c100 - c000);
-        float x10 = c010 + fx * (c110 - c010);
-        float x01 = c001 + fx * (c101 - c001);
-        float x11 = c011 + fx * (c111 - c011);
-        float xy0 = x00 + fy * (x10 - x00);
-        float xy1 = x01 + fy * (x11 - x01);
-        return xy0 + fz * (xy1 - xy0);
+        float wx0 = 1.0f - fx;
+        float wy0 = 1.0f - fy;
+        float wz0 = 1.0f - fz;
+        float x00 = wx0 * c000 + fx * c100;
+        float x01 = wx0 * c001 + fx * c101;
+        float x10 = wx0 * c010 + fx * c110;
+        float x11 = wx0 * c011 + fx * c111;
+        float xz0 = wz0 * x00 + fz * x01;
+        float xz1 = wz0 * x10 + fz * x11;
+        return wy0 * xz0 + fy * xz1;
     }
 
     private static long packKey(int x, int z) {

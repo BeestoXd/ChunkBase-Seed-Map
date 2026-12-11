@@ -167,15 +167,16 @@ public class SeedMapScreen extends Screen {
             showNotification("Waypoint cleared");
         }).bounds(10, 44, 100, btnHeight).build();
         boolean hasTracked = net.seedbase.waypoint.WaypointManager.getInstance().getActiveWaypoint() != null;
-        untrackButton.visible = hasTracked && !filterDrawerOpen;
-        untrackButton.active = untrackButton.visible;
+        boolean showUntrackInit = hasTracked && !filterDrawerOpen;
+        untrackButton.setVisible(showUntrackInit);
+        untrackButton.active = showUntrackInit;
         addRenderableWidget(untrackButton);
 
         scannedSeedsButton = Button.builder(Component.literal("Scanned Seeds"), btn -> {
             Minecraft.getInstance().setScreenAndShow(new ScannedSeedsScreen(this));
         }).bounds(width - 108, 44, 98, btnHeight).build();
         boolean showScannedSeeds = !(filterDrawerOpen && width < DRAWER_WIDTH + 116);
-        scannedSeedsButton.visible = showScannedSeeds;
+        scannedSeedsButton.setVisible(showScannedSeeds);
         scannedSeedsButton.active = showScannedSeeds;
         addRenderableWidget(scannedSeedsButton);
 
@@ -346,7 +347,9 @@ public class SeedMapScreen extends Screen {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor context, int mouseX, int mouseY, float delta) {
+    public void extractRenderState(GuiGraphicsExtractor context) {
+        int mouseX = context.mouseX();
+        int mouseY = context.mouseY();
         context.fill(0, 0, width, height, 0xFF14171C);
 
         long seed = SeedManager.getInstance().getActiveSeed();
@@ -364,16 +367,16 @@ public class SeedMapScreen extends Screen {
 
         if (untrackButton != null) {
             boolean showUntrack = net.seedbase.waypoint.WaypointManager.getInstance().getActiveWaypoint() != null && !filterDrawerOpen;
-            untrackButton.visible = showUntrack;
+            untrackButton.setVisible(showUntrack);
             untrackButton.active = showUntrack;
         }
         if (scannedSeedsButton != null) {
             boolean showScanned = !(filterDrawerOpen && width < DRAWER_WIDTH + 116);
-            scannedSeedsButton.visible = showScanned;
+            scannedSeedsButton.setVisible(showScanned);
             scannedSeedsButton.active = showScanned;
         }
 
-        super.extractRenderState(context, mouseX, mouseY, delta);
+        super.extractRenderState(context);
 
         if (filterDrawerOpen) {
             renderFilterDrawer(context, mouseX, mouseY);
@@ -745,10 +748,10 @@ public class SeedMapScreen extends Screen {
             }
         }
 
-        int minLeft = (!filterDrawerOpen && untrackButton != null && untrackButton.visible)
+        int minLeft = (!filterDrawerOpen && untrackButton != null && untrackButton.isVisible())
                 ? 118
                 : (filterDrawerOpen ? DRAWER_WIDTH + 8 : 8);
-        int maxRight = (scannedSeedsButton != null && scannedSeedsButton.visible)
+        int maxRight = (scannedSeedsButton != null && scannedSeedsButton.isVisible())
                 ? scannedSeedsButton.getX() - 8
                 : width - 8;
         int availableW = maxRight - minLeft;
@@ -997,7 +1000,7 @@ public class SeedMapScreen extends Screen {
 
     private void renderStructureHoverTooltip(GuiGraphicsExtractor context, int mouseX, int mouseY) {
         if (mouseY < 38 || mouseY > height - 28) return;
-        if (untrackButton != null && untrackButton.visible && untrackButton.isMouseOver(mouseX, mouseY)) return;
+        if (untrackButton != null && untrackButton.isVisible() && untrackButton.isMouseOver(mouseX, mouseY)) return;
 
         int halfW = width / 2;
         int halfH = height / 2;
@@ -1274,8 +1277,8 @@ public class SeedMapScreen extends Screen {
         double mouseY = event.y();
         int button = event.button();
 
-        if ((untrackButton != null && untrackButton.visible && untrackButton.isMouseOver(mouseX, mouseY))
-                || (scannedSeedsButton != null && scannedSeedsButton.visible && scannedSeedsButton.isMouseOver(mouseX, mouseY))) {
+        if ((untrackButton != null && untrackButton.isVisible() && untrackButton.isMouseOver(mouseX, mouseY))
+                || (scannedSeedsButton != null && scannedSeedsButton.isVisible() && scannedSeedsButton.isMouseOver(mouseX, mouseY))) {
             return super.mouseClicked(event, wasHandled);
         }
 

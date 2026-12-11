@@ -1,7 +1,7 @@
 package net.seedbase.core;
 
 /**
- * Exact vanilla 26.3 Slime Chunk locator matching {@code WorldgenRandom.seedSlimeChunk}
+ * Exact vanilla 26.4 Slime Chunk locator matching {@code WorldgenRandom.seedSlimeChunk}
  * and {@code BitRandomSource.nextInt(10)}. Preserves 32-bit int overflow in chunkX/chunkZ
  * multiplications before widening to long, matching vanilla past |chunkX| >= 21 (~336 blocks).
  */
@@ -16,7 +16,7 @@ public final class SlimeChunkCalculator {
 
     /**
      * Determines whether the given Overworld chunk coordinate is a Slime Chunk.
-     * Bit-for-bit identical to vanilla 26.3 {@code WorldgenRandom.seedSlimeChunk(chunkX, chunkZ, worldSeed, 987234911L).nextInt(10) == 0}.
+     * Bit-for-bit identical to vanilla 26.4 {@code WorldgenRandom.seedSlimeChunk(chunkX, chunkZ, worldSeed, 987234911L).nextInt(10) == 0}.
      */
     public static boolean isSlimeChunk(long worldSeed, int chunkX, int chunkZ) {
         if (worldSeed == 0L) {

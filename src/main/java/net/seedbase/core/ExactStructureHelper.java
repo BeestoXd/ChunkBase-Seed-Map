@@ -7,8 +7,8 @@ import net.minecraft.core.QuartPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.biome.Biome;
-import net.minecraft.world.level.biome.BiomeResolver;
 import net.minecraft.world.level.biome.Climate;
+import net.minecraft.world.level.biome.NoiseBiomeResolver;
 import net.minecraft.world.level.biome.TheEndBiomeSource;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
@@ -26,7 +26,7 @@ import java.util.Optional;
 import java.util.function.Predicate;
 
 /**
- * Shared exact vanilla 26.3 generation context, column/3D biome validation,
+ * Shared exact vanilla 26.4 generation context, column/3D biome validation,
  * heightmap corner checks, and bounded LRU caches for surface/ocean structure locators.
  */
 final class ExactStructureHelper {
@@ -39,7 +39,7 @@ final class ExactStructureHelper {
             RandomState randomState,
             LevelHeightAccessor heightAcc,
             Climate.Sampler climate,
-            BiomeResolver biomeResolver
+            NoiseBiomeResolver biomeResolver
     ) {}
 
     private static final List<Map<?, ?>> REGISTERED_CACHES = Collections.synchronizedList(new ArrayList<>());
@@ -87,7 +87,7 @@ final class ExactStructureHelper {
         }
         LevelHeightAccessor heightAcc = LevelHeightAccessor.create(generator.getMinY(), generator.getGenDepth());
         Climate.Sampler climate = randomState.createClimateSampler(SamplerContext.EMPTY_UNCACHED);
-        BiomeResolver biomeResolver = generator.getBiomeSource().createResolver(climate);
+        NoiseBiomeResolver biomeResolver = generator.getBiomeSource().createResolver(climate);
         BiomeContext created = new BiomeContext(generator, randomState, heightAcc, climate, biomeResolver);
         cachedContext = created;
         return created;
@@ -110,11 +110,11 @@ final class ExactStructureHelper {
             HolderGetter<Biome> biomeGetter = lookup.lookupOrThrow(Registries.BIOME);
             TheEndBiomeSource source = TheEndBiomeSource.create(biomeGetter);
             var noiseSettingsHolder = lookup.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(NoiseGeneratorSettings.END);
-            RandomState randomState = RandomState.create(noiseGetter, worldSeed, noiseSettingsHolder.value());
-            Climate.Sampler climate = randomState.createClimateSampler(SamplerContext.EMPTY_UNCACHED);
-            BiomeResolver biomeResolver = source.createResolver(climate);
             NoiseBasedChunkGenerator generator = new NoiseBasedChunkGenerator(source, noiseSettingsHolder);
             LevelHeightAccessor heightAcc = LevelHeightAccessor.create(generator.getMinY(), generator.getGenDepth());
+            RandomState randomState = RandomState.createForGenerator(noiseGetter, worldSeed, generator, heightAcc);
+            Climate.Sampler climate = randomState.createClimateSampler(SamplerContext.EMPTY_UNCACHED);
+            NoiseBiomeResolver biomeResolver = source.createResolver(climate);
             BiomeContext created = new BiomeContext(generator, randomState, heightAcc, climate, biomeResolver);
             cachedEndContext = created;
             cachedEndSeed = worldSeed;
@@ -138,7 +138,7 @@ final class ExactStructureHelper {
         int qz = QuartPos.fromBlock(blockZ);
         int minQy = QuartPos.fromBlock(ctx.heightAcc().getMinY() - 1);
         int maxQy = QuartPos.fromBlock(ctx.heightAcc().getMaxY());
-        BiomeResolver columnResolver = ctx.generator().getBiomeSource().createResolverForChunk(
+        NoiseBiomeResolver columnResolver = ctx.generator().getBiomeSource().createResolverForChunk(
                 ctx.climate(), qx, minQy, qz, 1, maxQy - minQy + 1, 1
         );
         for (int qy = minQy; qy <= maxQy; qy++) {
@@ -185,20 +185,9 @@ final class ExactStructureHelper {
      * an integrated server). Base noise columns only contain solid rock vs. air/water/lava.
      */
     static int getOceanFloorOccupiedY(BiomeContext ctx, int blockX, int blockZ) {
-        NoiseBasedChunkGenerator gen = ctx.generator();
-        LevelHeightAccessor heightAcc = ctx.heightAcc();
-        RandomState rs = ctx.randomState();
-        int minY = heightAcc.getMinY();
-        int maxY = heightAcc.getMaxY();
-        int topFreeY = gen.getBaseHeight(blockX, blockZ, Heightmap.Types.WORLD_SURFACE_WG, heightAcc, rs);
-        var col = gen.getBaseColumn(blockX, blockZ, heightAcc, rs);
-        for (int y = Math.min(topFreeY, maxY); y >= minY; y--) {
-            var state = col.getBlock(y);
-            if (!state.isAir() && state.getFluidState().isEmpty()) {
-                return y;
-            }
-        }
-        return minY - 1;
+        return ctx.generator().getFirstOccupiedHeight(
+                blockX, blockZ, Heightmap.Types.OCEAN_FLOOR_WG, ctx.heightAcc(), ctx.randomState()
+        );
     }
 
     /**

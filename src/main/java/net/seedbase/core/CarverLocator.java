@@ -16,7 +16,7 @@ import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.LegacyRandomSource;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
 import net.minecraft.world.level.levelgen.RandomState;
-import net.minecraft.world.level.levelgen.WorldGenerationContext;
+import net.minecraft.world.level.levelgen.VerticalAnchor;
 import net.minecraft.world.level.levelgen.WorldgenRandom;
 import net.minecraft.world.level.levelgen.carver.CanyonWorldCarver;
 import net.minecraft.world.level.levelgen.carver.CaveWorldCarver;
@@ -35,7 +35,7 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * Exact vanilla 26.3 carver locator for Ravines ({@code minecraft:canyon})
+ * Exact vanilla 26.4 carver locator for Ravines ({@code minecraft:canyon})
  * and Caves ({@code minecraft:cave} and {@code minecraft:cave_extra_underground}).
  * Note: all 56 Overworld biomes share carver indices {@code 0=cave}, {@code 1=cave_extra_underground},
  * and {@code 2=canyon}.
@@ -65,8 +65,8 @@ final class CarverLocator {
         WorldCarver[] carvers = getCarvers();
         WorldCarver canyon = (carvers.length > 2) ? carvers[2] : null;
         ExactStructureHelper.BiomeContext biomeCtx = ExactStructureHelper.createBiomeContext();
-        WorldGenerationContext wgc = (biomeCtx != null)
-                ? new WorldGenerationContext(biomeCtx.generator(), biomeCtx.heightAcc())
+        VerticalAnchor.Context wgc = (biomeCtx != null)
+                ? VerticalAnchor.Context.from(biomeCtx.generator(), biomeCtx.heightAcc())
                 : null;
         Map<Long, Integer> ofCache = (biomeCtx != null) ? new HashMap<>() : null;
         WorldgenRandom rand = new WorldgenRandom(new LegacyRandomSource(0L));
@@ -98,7 +98,7 @@ final class CarverLocator {
             int cz,
             WorldCarver canyon,
             ExactStructureHelper.BiomeContext biomeCtx,
-            WorldGenerationContext wgc,
+            VerticalAnchor.Context wgc,
             Map<Long, Integer> ofCache,
             WorldgenRandom rand
     ) {
@@ -136,7 +136,7 @@ final class CarverLocator {
     private static BlockPos findRavineCarvedCenter(
             long worldSeed,
             CanyonWorldCarver canyon,
-            WorldGenerationContext wgc,
+            VerticalAnchor.Context wgc,
             ExactStructureHelper.BiomeContext biomeCtx,
             Map<Long, Integer> ofCache,
             int cx,
@@ -157,7 +157,7 @@ final class CarverLocator {
         int dist = (int) (maxDist * canyon.shape().distanceFactor().sample(cr));
         RandomSource tr = RandomSource.createThreadLocalInstance(cr.nextLong());
 
-        int depth = wgc.getGenDepth();
+        int depth = wgc.height();
         int widthSmoothness = canyon.shape().widthSmoothness();
         for (int yi = 0; yi < depth; yi++) {
             if (yi == 0 || tr.nextInt(widthSmoothness) == 0) {
@@ -229,7 +229,7 @@ final class CarverLocator {
     private static RavineCandidate pickCarvedInteriorInChunk(
             long worldSeed,
             CanyonWorldCarver canyon,
-            WorldGenerationContext wgc,
+            VerticalAnchor.Context wgc,
             ExactStructureHelper.BiomeContext biomeCtx,
             Map<Long, Integer> ofCache,
             int startCx,
@@ -422,8 +422,7 @@ final class CarverLocator {
         var col = gen.getBaseColumn(wx, wz, ha, rs);
         int maxCheck = Math.min(ha.getMaxY(), wy + 4);
         for (int y = wy; y <= maxCheck; y++) {
-            var st = col.getBlock(y);
-            if (st.isAir() || !st.getFluidState().isEmpty()) {
+            if (!col.isSolid(y)) {
                 return false;
             }
         }
@@ -433,7 +432,7 @@ final class CarverLocator {
     private static BlockPos findFirstRavineRockCarveFallback(
             long worldSeed,
             WorldCarver canyon,
-            WorldGenerationContext wgc,
+            VerticalAnchor.Context wgc,
             ExactStructureHelper.BiomeContext biomeCtx,
             Map<Long, Integer> ofCache,
             int cx,
@@ -495,8 +494,8 @@ final class CarverLocator {
                 && cave instanceof CaveWorldCarver
                 && caveDeep instanceof CaveWorldCarver;
 
-        WorldGenerationContext wgc = canValidateTerrain
-                ? new WorldGenerationContext(biomeCtx.generator(), biomeCtx.heightAcc())
+        VerticalAnchor.Context wgc = canValidateTerrain
+                ? VerticalAnchor.Context.from(biomeCtx.generator(), biomeCtx.heightAcc())
                 : null;
         DensitySampler surfSampler = canValidateTerrain ? acquireSurfaceSampler(biomeCtx) : null;
         Map<Long, Integer> cslCache = canValidateTerrain ? new HashMap<>(4096) : null;
@@ -724,7 +723,7 @@ final class CarverLocator {
             int cz,
             int ci,
             CaveWorldCarver carver,
-            WorldGenerationContext wgc,
+            VerticalAnchor.Context wgc,
             ExactStructureHelper.BiomeContext biomeCtx,
             DensitySampler surfSampler,
             Map<Long, Integer> cslCache,
@@ -854,7 +853,7 @@ final class CarverLocator {
             int cz,
             int ci,
             CaveWorldCarver carver,
-            WorldGenerationContext wgc,
+            VerticalAnchor.Context wgc,
             ExactStructureHelper.BiomeContext biomeCtx,
             DensitySampler surfSampler,
             Map<Long, Integer> cslCache,
@@ -1126,19 +1125,7 @@ final class CarverLocator {
         NoiseBasedChunkGenerator gen = ctx.generator();
         LevelHeightAccessor heightAcc = ctx.heightAcc();
         RandomState rs = ctx.randomState();
-        int topFreeY = gen.getBaseHeight(blockX, blockZ, Heightmap.Types.WORLD_SURFACE_WG, heightAcc, rs);
-        if (topFreeY > gen.getSeaLevel()) {
-            return topFreeY - 1;
-        }
-        var col = gen.getBaseColumn(blockX, blockZ, heightAcc, rs);
-        int minY = heightAcc.getMinY();
-        for (int y = Math.min(topFreeY, heightAcc.getMaxY()); y >= minY; y--) {
-            var state = col.getBlock(y);
-            if (!state.isAir() && state.getFluidState().isEmpty()) {
-                return y;
-            }
-        }
-        return minY - 1;
+        return gen.getFirstOccupiedHeight(blockX, blockZ, Heightmap.Types.OCEAN_FLOOR_WG, heightAcc, rs);
     }
 
     private static WorldCarver[] getCarvers() {

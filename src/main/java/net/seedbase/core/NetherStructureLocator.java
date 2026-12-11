@@ -1,17 +1,12 @@
 package net.seedbase.core;
 
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.core.HolderGetter;
 import net.minecraft.core.registries.Registries;
-import net.minecraft.world.level.EmptyBlockGetter;
-import net.minecraft.world.level.NoiseColumn;
 import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.LegacyRandomSource;
+import net.minecraft.world.level.levelgen.NoiseColumn;
 import net.minecraft.world.level.levelgen.VerticalAnchor;
-import net.minecraft.world.level.levelgen.WorldGenerationContext;
 import net.minecraft.world.level.levelgen.WorldgenRandom;
 import net.minecraft.world.level.levelgen.heightproviders.HeightProvider;
 import net.minecraft.world.level.levelgen.heightproviders.UniformHeight;
@@ -28,7 +23,7 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * Exact vanilla 26.3 locators for Nether Complexes (Fortress / Bastion shared StructureSet pool)
+ * Exact vanilla 26.4 locators for Nether Complexes (Fortress / Bastion shared StructureSet pool)
  * and Nether Fossils.
  */
 final class NetherStructureLocator {
@@ -178,15 +173,12 @@ final class NetherStructureLocator {
         int x = (chunkX << 4) + rand.nextInt(16);
         int z = (chunkZ << 4) + rand.nextInt(16);
         int seaLevel = ctx.generator().getSeaLevel();
-        int y = NETHER_FOSSIL_HEIGHT.sample(rand, new WorldGenerationContext(ctx.generator(), ctx.heightAcc()));
+        int y = NETHER_FOSSIL_HEIGHT.sample(rand, VerticalAnchor.Context.from(ctx.generator(), ctx.heightAcc()));
 
         NoiseColumn col = ctx.generator().getBaseColumn(x, z, ctx.heightAcc(), ctx.randomState());
-        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos(x, y, z);
         while (y > seaLevel) {
-            BlockState at = col.getBlock(y);
             y--;
-            BlockState below = col.getBlock(y);
-            if (at.isAir() && (below.is(Blocks.SOUL_SAND) || below.isFaceSturdy(EmptyBlockGetter.INSTANCE, pos.setY(y), Direction.UP))) {
+            if (col.isEmpty(y + 1) && col.isSolid(y)) {
                 break;
             }
         }

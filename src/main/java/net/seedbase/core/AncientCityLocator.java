@@ -9,7 +9,7 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * Exact vanilla 26.3 Ancient City locator replicating JigsawStructure city_anchor alignment
+ * Exact vanilla 26.4 Ancient City locator replicating JigsawStructure city_anchor alignment
  * at Y=-27, vertical bounds checks, and exact 3D deep_dark biome validation at the center stub.
  */
 public final class AncientCityLocator {

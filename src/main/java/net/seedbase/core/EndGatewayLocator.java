@@ -25,7 +25,7 @@ import java.util.Optional;
 import java.util.function.BooleanSupplier;
 
 /**
- * Exact vanilla 26.3 locator for outer {@code minecraft:end_gateway_return} features in {@code end_highlands}.
+ * Exact vanilla 26.4 locator for outer {@code minecraft:end_gateway_return} features in {@code end_highlands}.
  */
 final class EndGatewayLocator {
     private static final Map<ExactStructureHelper.ChunkSeedKey, Optional<StructureCalculator.StructureLocation>> CACHE =

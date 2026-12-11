@@ -11,7 +11,7 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * Exact vanilla 26.3 Woodland Mansion locator.
+ * Exact vanilla 26.4 Woodland Mansion locator.
  * Replicates {@code WoodlandMansionStructure}: offset (7, 7) column biome pre-check,
  * {@code setLargeFeatureSeed} rotation, 5x5 corner {@code WORLD_SURFACE_WG} lowest-Y >= 60
  * validation, and 3D {@code #minecraft:has_structure/woodland_mansion} biome check.

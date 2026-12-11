@@ -7,7 +7,7 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * Exact vanilla 26.3 Jungle Pyramid (Jungle Temple) locator.
+ * Exact vanilla 26.4 Jungle Pyramid (Jungle Temple) locator.
  * Replicates {@code JungleTempleStructure} ({@code SinglePieceStructure} 12x15):
  * center {@code #minecraft:has_structure/jungle_temple} column check,
  * 4-corner {@code WORLD_SURFACE_WG} lowest-Y >= sea level (63) check, and

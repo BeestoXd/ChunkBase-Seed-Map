@@ -12,7 +12,7 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * Exact vanilla 26.3 Witch Hut (Swamp Hut) locator.
+ * Exact vanilla 26.4 Witch Hut (Swamp Hut) locator.
  * Replicates {@code SwampHutStructure}: validates chunk center
  * {@code #minecraft:has_structure/swamp_hut} via {@code onTopOfChunkCenter(WORLD_SURFACE_WG)}
  * and resolves the exact rotated {@code SwampHutPiece} roof center coordinates.

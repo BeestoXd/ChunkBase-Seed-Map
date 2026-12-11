@@ -16,6 +16,8 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.GenerationStep;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
+import net.minecraft.world.level.levelgen.NoiseColumn;
+import net.minecraft.world.level.levelgen.Noises;
 import net.minecraft.world.level.levelgen.RandomState;
 import net.minecraft.world.level.levelgen.WorldgenRandom;
 import net.minecraft.world.level.levelgen.XoroshiroRandomSource;
@@ -34,7 +36,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Exact vanilla 26.3 PlacedFeature locators for Overworld underground and surface features:
+ * Exact vanilla 26.4 PlacedFeature locators for Overworld underground and surface features:
  * Amethyst Geode, Fossils (upper coal / lower diamond), Desert Well, and Lava Pools
  * (surface & underground lakes) evaluated against post-carve terrain and aquifers.
  */
@@ -352,10 +354,15 @@ final class WorldFeatureLocator {
         while (wy >= minY && blocks.getBlock(wx, wy, wz).isAir()) {
             wy--;
         }
-        if (wy < ctx.generator().getSeaLevel() - 1) return;
+        if (wy <= minY + 4) return;
 
         BlockState top = blocks.getBlock(wx, wy, wz);
         if (top.isAir() || !top.getFluidState().isEmpty()) return;
+
+        // Replicate placed_feature/desert_well.json biome check at MOTION_BLOCKING - 1 and sand predicate
+        String biomeAtTarget = ExactStructureHelper.biomeId(biomeMgr.getBiome(new BlockPos(wx, wy, wz)));
+        if (!"desert".equals(biomeAtTarget)) return;
+        if (!isPreCarveDesertSand(ctx, wx, wy, wz, freeY)) return;
 
         for (int dx = -2; dx <= 2; dx++) {
             for (int dz = -2; dz <= 2; dz++) {
@@ -370,6 +377,52 @@ final class WorldFeatureLocator {
         out.add(new StructureCalculator.StructureLocation(
                 StructureType.DESERT_WELL, wx, wy, wz, cx, cz
         ));
+    }
+
+    private static boolean isPreCarveDesertSand(
+            ExactStructureHelper.BiomeContext ctx, int x, int targetY, int z, int wgSurfFreeY
+    ) {
+        var rs = ctx.randomState();
+        var gen = ctx.generator();
+        var height = ctx.heightAcc();
+        int minY = height.getMinY();
+        int maxY = height.getMaxY();
+
+        double surfNoise = rs.getOrCreateNoise(Noises.SURFACE).get(x, 0.0, z);
+        double randJitter = gen.generatorSettings().value().getRandomSource()
+                .newInstance(rs.seed()).forkPositional().at(x, 0, z).nextDouble();
+        int surfaceDepth = (int) (surfNoise * 2.75 + 3.0 + randJitter * 0.25);
+
+        float rawPrelim = rs.samplersWithContext(SamplerContext.EMPTY_UNCACHED)
+                .sampleValue(rs.materialSystem().preliminarySurfaceFunction(), x, 0, z);
+        int prelimY = Mth.floor(rawPrelim) + surfaceDepth - 8;
+        if (targetY < prelimY) {
+            return false;
+        }
+
+        NoiseColumn col = gen.getBaseColumn(x, z, height, rs);
+        if (!col.isSolid(targetY) || targetY - 1 < minY || !col.isSolid(targetY - 1)) {
+            return false;
+        }
+
+        int topStart = Math.min(maxY - 1, Math.max(minY, wgSurfFreeY + 1));
+        int stoneDepthAbove = 0;
+        int waterHeight = Integer.MIN_VALUE;
+        for (int y = topStart; y >= targetY; y--) {
+            if (col.isEmpty(y)) {
+                stoneDepthAbove = 0;
+                waterHeight = Integer.MIN_VALUE;
+            } else if (!col.isSolid(y)) {
+                if (waterHeight == Integer.MIN_VALUE) {
+                    waterHeight = y + 1;
+                }
+            } else {
+                stoneDepthAbove++;
+            }
+        }
+        boolean notUnderDeepWater = waterHeight == Integer.MIN_VALUE
+                || (targetY + stoneDepthAbove >= waterHeight - 6 - surfaceDepth);
+        return notUnderDeepWater && stoneDepthAbove <= 1 + surfaceDepth;
     }
 
     private static boolean locateLavaSurface(
