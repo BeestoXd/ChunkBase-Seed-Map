@@ -74,11 +74,24 @@ jobs:
           path: build/libs/seedbase-${{ steps.metadata.outputs.version }}.jar
           if-no-files-found: error
 
+      # GITHUB_TOKEN cannot force-move a tag across commits that change .github/workflows ("refusing to
+      # allow a GitHub App to create or update workflow"). Creating a tag on a commit 26.4 already has adds
+      # nothing new, so drop the old nightly release and its tag, then create the tag fresh; the next step
+      # publishes the release again under the same tag URL.
       - name: Update Nightly Tag
         if: github.event_name == 'push' && github.ref == 'refs/heads/26.4'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          git tag -f "v${{ steps.metadata.outputs.version }}-pre"
-          git push -f origin "v${{ steps.metadata.outputs.version }}-pre"
+          TAG="v${{ steps.metadata.outputs.version }}-pre"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release delete "$TAG" --cleanup-tag --yes
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+            git push origin ":refs/tags/$TAG"
+          fi
+          git tag -f "$TAG"
+          git push origin "refs/tags/$TAG"
 
       - name: Release Nightly Build
         if: github.event_name == 'push' && github.ref == 'refs/heads/26.4'
