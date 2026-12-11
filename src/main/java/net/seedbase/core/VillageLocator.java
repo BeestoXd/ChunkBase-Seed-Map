@@ -11,7 +11,7 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * Exact vanilla 26.3 Village locator delegating Jigsaw town-center selection to
+ * Exact vanilla 26.4 Village locator delegating Jigsaw town-center selection to
  * {@link JigsawStructureLocator}, assigning biome-specific names and Villager entity-head icons.
  */
 public final class VillageLocator {

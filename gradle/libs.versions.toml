@@ -1,9 +1,13 @@
 [versions]
-minecraft = "26.3"
+minecraft = "26.4"
 fabric-loader = "0.20.1"
-fabric-api = "0.169.0+26.3"
+fabric-api = "0.169.3+26.4"
+junit = "5.12.1"
 
 [libraries]
 minecraft = { module = "com.mojang:minecraft", version.ref = "minecraft" }
 fabric-loader = { module = "net.fabricmc:fabric-loader", version.ref = "fabric-loader" }
 fabric-api = { module = "net.fabricmc.fabric-api:fabric-api", version.ref = "fabric-api" }
+junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
+junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
+junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }

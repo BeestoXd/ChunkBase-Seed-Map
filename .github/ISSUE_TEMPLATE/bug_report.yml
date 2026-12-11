@@ -30,8 +30,8 @@ body:
     id: mod_version
     attributes:
       label: SeedBase Version
-      description: Exact mod version or pre-release build number (for example, 1.0.0 or v1.0.0-pre Build #12).
-      placeholder: "1.0.0"
+      description: Exact mod version or pre-release build number (for example, 1.0.1 or v1.0.1-pre Build #12).
+      placeholder: "1.0.1"
     validations:
       required: true
 
@@ -40,7 +40,7 @@ body:
     attributes:
       label: Minecraft, Fabric Loader, and Fabric API Versions
       description: Versions currently installed in your launcher profile.
-      placeholder: "Minecraft 26.3, Fabric Loader 0.20.1, Fabric API 0.168.0+26.3"
+      placeholder: "Minecraft 26.4, Fabric Loader 0.20.1, Fabric API 0.169.3+26.4"
     validations:
       required: true
 

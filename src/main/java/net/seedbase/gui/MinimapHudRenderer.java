@@ -1,7 +1,6 @@
 package net.seedbase.gui;
 
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElement;
-import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -50,7 +49,7 @@ public class MinimapHudRenderer implements HudElement {
     });
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor context, DeltaTracker deltaTracker) {
+    public void extractRenderState(GuiGraphicsExtractor context) {
         Minecraft client = Minecraft.getInstance();
         if (client.player == null || client.level == null) return;
         if (client.gui != null && client.gui.hud != null && client.gui.hud.isHidden()) return;

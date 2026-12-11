@@ -29,7 +29,7 @@ body:
     id: versions
     attributes:
       label: SeedBase & Minecraft Versions
-      placeholder: "SeedBase 1.0.0, Minecraft 26.3, Fabric API 0.168.0+26.3"
+      placeholder: "SeedBase 1.0.1, Minecraft 26.4, Fabric API 0.169.3+26.4"
     validations:
       required: true
 

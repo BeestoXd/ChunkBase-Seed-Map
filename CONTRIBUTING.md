@@ -35,7 +35,7 @@ Use the structured forms on the [GitHub Issue Tracker](https://github.com/Beesto
 <!-- contributing-prereqs:start -->
 - **JDK 25** or newer (Eclipse Temurin 25 is used in CI).
 - **Git** for cloning and branching.
-- Target stack configured via Gradle Wrapper: **Minecraft 26.3**, **Fabric Loader** `0.20.1` (minimum `>=0.16.0`), and **Fabric API** `0.169.0+26.3`.
+- Target stack configured via Gradle Wrapper: **Minecraft 26.4**, **Fabric Loader** `0.20.1` (minimum `>=0.16.0`), and **Fabric API** `0.169.3+26.4`.
 <!-- contributing-prereqs:end -->
 
 ### Clone & Build
@@ -69,7 +69,7 @@ Use the structured forms on the [GitHub Issue Tracker](https://github.com/Beesto
    .\gradlew.bat runClient
    ```
 
-4. For IDE setup (IntelliJ IDEA or VS Code with Java + Gradle extensions), open `build.gradle` as a Gradle project and set the Gradle JVM to **JDK 25**. Run `./gradlew genSources` if you want navigable Minecraft `26.3` sources attached in your IDE.
+4. For IDE setup (IntelliJ IDEA or VS Code with Java + Gradle extensions), open `build.gradle` as a Gradle project and set the Gradle JVM to **JDK 25**. Run `./gradlew genSources` if you want navigable Minecraft `26.4` sources attached in your IDE.
 
 ---
 
@@ -165,7 +165,7 @@ Version numbers in `README.md` (`<!-- requirements:start -->`, `<!-- faq-version
 1. Create a descriptive branch from `main` (for example `fix/ruined-portal-nether-y` or `feat/igloo-basement-variant`).
 2. Verify your changes before opening the PR:
    - Run `./gradlew clean test --no-daemon` and `./gradlew build --no-daemon` on JDK 25 with zero errors.
-   - For locator changes, verify coordinates across multiple seeds and negative/positive quadrants in a fresh vanilla Minecraft `26.3` world (using `/locate` or visiting the coordinates in-game).
+   - For locator changes, verify coordinates across multiple seeds and negative/positive quadrants in a fresh vanilla Minecraft `26.4` world (using `/locate` or visiting the coordinates in-game).
    - For GUI or HUD changes, test both Singleplayer and Multiplayer states and attach screenshots.
 3. Open a Pull Request targeting `main` and complete all sections of [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md).
 4. Ensure all four automated jobs in **Pull Request Verification** (`pr-checks.yml`) pass:

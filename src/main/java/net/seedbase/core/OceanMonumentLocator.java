@@ -1,7 +1,7 @@
 package net.seedbase.core;
 
 import net.minecraft.core.QuartPos;
-import net.minecraft.world.level.biome.BiomeResolver;
+import net.minecraft.world.level.biome.NoiseBiomeResolver;
 import net.seedbase.core.StructureCalculator.StructureLocation;
 
 import java.util.Map;
@@ -9,7 +9,7 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * Exact vanilla 26.3 Ocean Monument locator.
+ * Exact vanilla 26.4 Ocean Monument locator.
  * Replicates {@code OceanMonumentStructure}: center {@code #minecraft:is_deep_ocean}
  * column and {@code OCEAN_FLOOR_WG} height validation plus the full 29-block radius
  * {@code #minecraft:required_ocean_monument_surrounding} biome check around offset (9, seaLevel, 9).
@@ -76,7 +76,7 @@ public final class OceanMonumentLocator {
         ));
     }
 
-    private static boolean hasValidSurroundingBiomes(BiomeResolver resolver, int checkX, int seaLevel, int checkZ) {
+    private static boolean hasValidSurroundingBiomes(NoiseBiomeResolver resolver, int checkX, int seaLevel, int checkZ) {
         int qx0 = QuartPos.fromBlock(checkX - BIOME_RANGE_CHECK);
         int qy0 = QuartPos.fromBlock(seaLevel - BIOME_RANGE_CHECK);
         int qz0 = QuartPos.fromBlock(checkZ - BIOME_RANGE_CHECK);
@@ -99,7 +99,7 @@ public final class OceanMonumentLocator {
         return true;
     }
 
-    private static boolean isSliceValid(BiomeResolver resolver, int qx0, int qx1, int qz0, int qz1, int qy) {
+    private static boolean isSliceValid(NoiseBiomeResolver resolver, int qx0, int qx1, int qz0, int qz1, int qy) {
         for (int qz = qz0; qz <= qz1; qz++) {
             for (int qx = qx0; qx <= qx1; qx++) {
                 String id = ExactStructureHelper.biomeId(resolver.getNoiseBiome(qx, qy, qz));

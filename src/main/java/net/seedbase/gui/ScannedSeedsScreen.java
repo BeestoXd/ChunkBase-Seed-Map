@@ -209,12 +209,12 @@ public class ScannedSeedsScreen extends Screen {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor context, int mouseX, int mouseY, float delta) {
+    public void extractRenderState(GuiGraphicsExtractor context) {
         context.fill(0, 0, width, height, BG_COLOR);
 
         renderHeaderBar(context);
 
-        super.extractRenderState(context, mouseX, mouseY, delta);
+        super.extractRenderState(context);
 
         if (loadState == LoadState.LOADING) {
             renderCenteredStateCard(
@@ -541,7 +541,9 @@ public class ScannedSeedsScreen extends Screen {
         }
 
         @Override
-        public void extractContent(GuiGraphicsExtractor context, int mouseX, int mouseY, boolean hovered, float delta) {
+        public void extractContent(GuiGraphicsExtractor context, boolean hovered) {
+            int mouseX = context.mouseX();
+            int mouseY = context.mouseY();
             int cardX = getContentX();
             int cardY = getContentY();
             int cardW = getContentWidth();
@@ -557,7 +559,7 @@ public class ScannedSeedsScreen extends Screen {
             int btnY = cardY + (cardH - removeButton.getHeight()) / 2;
             removeButton.setX(btnX);
             removeButton.setY(btnY);
-            removeButton.extractRenderState(context, mouseX, mouseY, delta);
+            removeButton.extractRenderState(context);
 
             Component sizeComponent = Component.literal("§l" + sizeText);
             int sizeW = font.width(sizeComponent);
@@ -628,7 +630,7 @@ public class ScannedSeedsScreen extends Screen {
         }
 
         @Override
-        protected void extractContents(GuiGraphicsExtractor context, int mouseX, int mouseY, float delta) {
+        protected void extractContents(GuiGraphicsExtractor context) {
             int bg;
             int border;
             int textColor;

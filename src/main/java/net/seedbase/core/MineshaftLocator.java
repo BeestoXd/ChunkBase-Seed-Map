@@ -6,8 +6,8 @@ import net.minecraft.core.QuartPos;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.biome.Biome;
-import net.minecraft.world.level.biome.BiomeResolver;
 import net.minecraft.world.level.biome.Climate;
+import net.minecraft.world.level.biome.NoiseBiomeResolver;
 import net.minecraft.world.level.levelgen.LegacyRandomSource;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
 import net.minecraft.world.level.levelgen.RandomState;
@@ -29,7 +29,7 @@ import java.util.Set;
 import java.util.function.Predicate;
 
 /**
- * Exact vanilla 26.3 Mineshaft locator replicating ChunkGenerator's multi-variant
+ * Exact vanilla 26.4 Mineshaft locator replicating ChunkGenerator's multi-variant
  * StructureSet selection, real piece/height generation via MineshaftStructure,
  * 3D biome tag validation (excluding deep_dark / void / invalid caves), and
  * MINESHAFT_BLOCKING room checks.
@@ -40,7 +40,7 @@ final class MineshaftLocator {
             "dappled_forest", "dark_forest", "deep_cold_ocean", "deep_frozen_ocean",
             "deep_lukewarm_ocean", "deep_ocean", "desert", "dripstone_caves",
             "flower_forest", "forest", "frozen_ocean", "frozen_peaks", "frozen_river",
-            "grove", "ice_spikes", "jagged_peaks", "jungle", "lukewarm_ocean",
+            "grove", "ice_caves", "ice_spikes", "jagged_peaks", "jungle", "lukewarm_ocean",
             "lush_caves", "mangrove_swamp", "meadow", "mushroom_fields", "ocean",
             "old_growth_birch_forest", "old_growth_pine_taiga", "old_growth_spruce_taiga",
             "pale_garden", "plains", "river", "savanna", "savanna_plateau",
@@ -107,7 +107,7 @@ final class MineshaftLocator {
             return Optional.empty();
         }
         List<StructurePiece> pieces = generated.pieces();
-        BiomeResolver biomeResolver = generator.getBiomeSource().createResolver(climate);
+        NoiseBiomeResolver biomeResolver = generator.getBiomeSource().createResolver(climate);
 
         // Prefer the nearest wooden corridor/crossing piece overlapping this chunk outside deep_dark
         // (MineShaftRoom itself is an empty dirt box without wooden planks/rails; keeping the point
@@ -243,7 +243,7 @@ final class MineshaftLocator {
         return null;
     }
 
-    private static boolean isDeepDarkAt(BiomeResolver resolver, int blockX, int blockY, int blockZ) {
+    private static boolean isDeepDarkAt(NoiseBiomeResolver resolver, int blockX, int blockY, int blockZ) {
         Holder<Biome> holder = resolver.getNoiseBiome(
                 QuartPos.fromBlock(blockX), QuartPos.fromBlock(blockY), QuartPos.fromBlock(blockZ)
         );

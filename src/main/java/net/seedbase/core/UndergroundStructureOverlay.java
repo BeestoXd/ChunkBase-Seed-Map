@@ -610,7 +610,6 @@ final class UndergroundStructureOverlay {
                         engine.templateManager,
                         cctx.seed,
                         startChunk,
-                        0,
                         bctx.heightAcc(),
                         biomePred
                 );
@@ -627,12 +626,11 @@ final class UndergroundStructureOverlay {
                     engine.templateManager,
                     cctx.seed,
                     startChunk,
-                    0,
                     bctx.heightAcc(),
                     biomePred
             );
         }
-        Optional<StartEntry> result = (start != null && start.isValid())
+        Optional<StartEntry> result = (start != null && !start.getPieces().isEmpty())
                 ? Optional.of(new StartEntry(spec, startChunk, start))
                 : Optional.empty();
         START_CACHE.put(key, result);

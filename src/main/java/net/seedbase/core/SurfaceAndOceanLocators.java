@@ -28,7 +28,7 @@ import java.util.Set;
 import java.util.function.Predicate;
 
 /**
- * Exact vanilla 26.3 locators for Shipwreck (standard & beached), Ocean Ruins (cold & warm), and Igloo.
+ * Exact vanilla 26.4 locators for Shipwreck (standard & beached), Ocean Ruins (cold & warm), and Igloo.
  */
 final class SurfaceAndOceanLocators {
     private static final Set<String> IGLOO_BIOMES = Set.of(
@@ -326,13 +326,13 @@ final class SurfaceAndOceanLocators {
             int count = size.getX() * size.getZ();
             if (count <= 0) {
                 baseY = isBeached
-                        ? gen.getBaseHeight(originX, originZ, Heightmap.Types.WORLD_SURFACE_WG, ha, rs)
+                        ? gen.getFirstFreeHeight(originX, originZ, Heightmap.Types.WORLD_SURFACE_WG, ha, rs)
                         : ExactStructureHelper.getOceanFloorOccupiedY(ctx, originX, originZ) + 1;
             } else if (isBeached) {
                 int minH = Integer.MAX_VALUE;
                 for (int dx = 0; dx < size.getX(); dx++) {
                     for (int dz = 0; dz < size.getZ(); dz++) {
-                        int h = gen.getBaseHeight(originX + dx, originZ + dz, Heightmap.Types.WORLD_SURFACE_WG, ha, rs);
+                        int h = gen.getFirstFreeHeight(originX + dx, originZ + dz, Heightmap.Types.WORLD_SURFACE_WG, ha, rs);
                         if (h < minH) minH = h;
                     }
                 }

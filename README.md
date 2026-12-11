@@ -4,7 +4,7 @@
 
 # ChunkBase Seed Map
 
-**ChunkBase Seed Map** (`SeedBase`) is a client-side Fabric mod for **Minecraft 26.3** that brings an interactive ChunkBase-style biome and structure map directly inside the game. Browse biomes, slime chunks, and 35 structure and terrain features across the Overworld, Nether, and The End, track targets in 3D space with an on-screen waypoint HUD, and view nearby terrain on a live corner minimap.
+**ChunkBase Seed Map** (`SeedBase`) is a client-side Fabric mod for **Minecraft 26.4** that brings an interactive ChunkBase-style biome and structure map directly inside the game. Browse biomes, slime chunks, and 35 structure and terrain features across the Overworld, Nether, and The End, track targets in 3D space with an on-screen waypoint HUD, and view nearby terrain on a live corner minimap.
 
 ---
 
@@ -57,8 +57,8 @@ Watch the full in-game demonstration on YouTube: [https://www.youtube.com/watch?
 ## Requirements & Installation
 
 <!-- requirements:start -->
-1. Install **Minecraft 26.3** with **Fabric Loader** `0.16.0` or newer (tested against `0.20.1`) and **Java 25** or newer.
-2. Download and place **Fabric API** (`0.169.0+26.3` or newer for Minecraft `26.3`) into your `.minecraft/mods` folder.
+1. Install **Minecraft 26.4** with **Fabric Loader** `0.16.0` or newer (tested against `0.20.1`) and **Java 25** or newer.
+2. Download and place **Fabric API** (`0.169.3+26.4` or newer for Minecraft `26.4`) into your `.minecraft/mods` folder.
 3. Download `seedbase-1.0.1.jar` from the [Releases page](https://github.com/BeestoXd/ChunkBase-Seed-Map/releases) and drop it into `.minecraft/mods`.
 4. Launch Minecraft, join a world, and press **`B`** to open the Seed Map.
 <!-- requirements:end -->
@@ -94,7 +94,7 @@ No. Automatic seed detection (`Get seed` in the GUI or `/seedbase scan`) only re
 
 ### Which Minecraft version, mod loader, and Java version are supported?
 <!-- faq-versions:start -->
-This release targets **Minecraft 26.3** running on **Fabric Loader** (`>=0.16.0`, tested against `0.20.1`) with **Fabric API** (`0.169.0+26.3`) and **Java 25+**. Forge, NeoForge, and Quilt are not directly supported.
+This release targets **Minecraft 26.4** running on **Fabric Loader** (`>=0.16.0`, tested against `0.20.1`) with **Fabric API** (`0.169.3+26.4`) and **Java 25+**. Forge, NeoForge, and Quilt are not directly supported.
 <!-- faq-versions:end -->
 
 ### Why do some structures stay hidden until I zoom in?
@@ -111,7 +111,7 @@ The End City locator runs full piece-generation layout checks for every valid En
 ### Why does a structure on my server not match the map?
 Three things commonly cause differences between predicted coordinates and a multiplayer world:
 1. The entered seed is wrong, or the server uses separate seeds per dimension (a common option on Paper and Purpur servers, where Nether or End has its own seed).
-2. The chunk was generated in an earlier Minecraft version before the world was upgraded to `26.3`.
+2. The chunk was generated in an earlier Minecraft version before the world was upgraded to `26.4`.
 3. The world runs server-side terrain or structure datapacks/mods (such as Terralith, Tectonic, or custom structure spacing configs) that change biome layouts or placement salts.
 
 ### How do I mark a structure as visited or remove a 3D waypoint?
@@ -140,8 +140,8 @@ Before opening a new ticket:
 2. Check the [Releases page](https://github.com/BeestoXd/ChunkBase-Seed-Map/releases) to verify it still happens on the latest release or `v*-pre` nightly build.
 
 When submitting a report, open the matching form and include the details below so the problem can be reproduced quickly:
-- Open a [Bug Report](https://github.com/BeestoXd/ChunkBase-Seed-Map/issues/new?template=bug_report.yml) for crashes, UI glitches, or broken keybinds/HUD, and attach your Minecraft version (`26.3`), Fabric Loader & Fabric API versions, SeedBase version, list of installed mods, steps to reproduce, and `.minecraft/logs/latest.log` (plus the crash report from `.minecraft/crash-reports/` if the game crashed).
-- Open a [Structure / Biome Inaccuracy report](https://github.com/BeestoXd/ChunkBase-Seed-Map/issues/new?template=structure_inaccuracy.yml) for wrong coordinates, missing structures, or mismatched ship/spawner variants, and include the exact numeric world seed, dimension (`Overworld`, `Nether`, or `The End`), block coordinates (`X, Y, Z`), confirmation that the world was generated in vanilla `26.3` without worldgen datapacks, and a screenshot comparing the map against `/locate` or the in-game world.
+- Open a [Bug Report](https://github.com/BeestoXd/ChunkBase-Seed-Map/issues/new?template=bug_report.yml) for crashes, UI glitches, or broken keybinds/HUD, and attach your Minecraft version (`26.4`), Fabric Loader & Fabric API versions, SeedBase version, list of installed mods, steps to reproduce, and `.minecraft/logs/latest.log` (plus the crash report from `.minecraft/crash-reports/` if the game crashed).
+- Open a [Structure / Biome Inaccuracy report](https://github.com/BeestoXd/ChunkBase-Seed-Map/issues/new?template=structure_inaccuracy.yml) for wrong coordinates, missing structures, or mismatched ship/spawner variants, and include the exact numeric world seed, dimension (`Overworld`, `Nether`, or `The End`), block coordinates (`X, Y, Z`), confirmation that the world was generated in vanilla `26.4` without worldgen datapacks, and a screenshot comparing the map against `/locate` or the in-game world.
 - Open a [Performance / Lag Issue report](https://github.com/BeestoXd/ChunkBase-Seed-Map/issues/new?template=performance_issue.yml) for stutters, slow scanning, or high memory usage, and include your zoom level, enabled features in the `Features` drawer, dimension, allocated JVM RAM, and system specs.
 
 ---

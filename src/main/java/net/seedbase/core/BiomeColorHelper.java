@@ -6,7 +6,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Color palette and water-tint lookup covering all 67 Minecraft 26.3 biomes
+ * Color palette and water-tint lookup covering all 68 Minecraft 26.4 biomes
  * across Overworld, Nether, and The End.
  */
 public final class BiomeColorHelper {
@@ -27,7 +27,7 @@ public final class BiomeColorHelper {
         BIOME_COLORS.put("eroded_badlands", 0xFFFF6D3D);
         BIOME_COLORS.put("mushroom_fields", 0xFFFF00FF);
 
-        // --- Forests & Swamps (including MC 26.3 biomes) ---
+        // --- Forests & Swamps ---
         BIOME_COLORS.put("forest", 0xFF056621);
         BIOME_COLORS.put("flower_forest", 0xFF2D8E49);
         BIOME_COLORS.put("birch_forest", 0xFF307444);
@@ -81,6 +81,7 @@ public final class BiomeColorHelper {
         BIOME_COLORS.put("lush_caves", 0xFF749A42);
         BIOME_COLORS.put("deep_dark", 0xFF111B24);
         BIOME_COLORS.put("sulfur_caves", 0xFFABA64F);
+        BIOME_COLORS.put("ice_caves", 0xFF7FA8D6);
 
         // --- Nether ---
         BIOME_COLORS.put("nether_wastes", 0xFFBF3B3B);
@@ -97,7 +98,7 @@ public final class BiomeColorHelper {
         BIOME_COLORS.put("end_barrens", 0xFF737650);
         BIOME_COLORS.put("the_void", 0xFF101016);
 
-        // --- Vanilla MC 26.3 biome water tints ---
+        // --- Vanilla MC 26.4 biome water tints ---
         WATER_COLORS.put("warm_ocean", 0xFF28C6E8);
         WATER_COLORS.put("lukewarm_ocean", 0xFF1B86E5);
         WATER_COLORS.put("deep_lukewarm_ocean", 0xFF1566C4);
@@ -115,6 +116,7 @@ public final class BiomeColorHelper {
         WATER_COLORS.put("snowy_beach", 0xFF2749BC);
         WATER_COLORS.put("snowy_taiga", 0xFF2649BD);
         WATER_COLORS.put("sulfur_caves", 0xFF34BF89);
+        WATER_COLORS.put("ice_caves", 0xFF14559B);
     }
 
     private BiomeColorHelper() {}

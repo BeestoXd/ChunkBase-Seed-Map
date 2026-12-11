@@ -5,7 +5,7 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.textures.FilterMode;
 import com.mojang.renderpearl.api.textures.GpuSampler;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.renderer.texture.DynamicTexture;
+import net.minecraft.client.renderer.texture.TextureResources;
 import net.seedbase.core.BiomeMapProvider;
 import net.seedbase.core.StructureType;
 import net.seedbase.core.WorldTerrainProvider;
@@ -37,8 +37,8 @@ public final class BiomeTileManager {
     public record TileKey(long seed, StructureType.Dimension dim, int blockStep, int tx, int tz) {}
 
     private static final class CachedTile {
-        final DynamicTexture texture;
-        CachedTile(DynamicTexture texture) {
+        final TextureResources texture;
+        CachedTile(TextureResources texture) {
             this.texture = texture;
         }
         void close() {
@@ -196,7 +196,7 @@ public final class BiomeTileManager {
                 CachedTile cached = gpuTiles.get(key);
                 if (cached != null) {
                     readyTiles++;
-                    context.blit(cached.texture.getTextureView(), nearestSampler, sx0, sy0, sx1, sy1, 0.0f, 1.0f, 0.0f, 1.0f);
+                    context.blit(cached.texture.textureView(), nearestSampler, sx0, sy0, sx1, sy1, 0.0f, 1.0f, 0.0f, 1.0f);
                 } else {
                     drawFallbackTile(context, nearestSampler, seed, dim, blockStep, tx, tz, sx0, sy0, sx1, sy1);
                     missingTiles.add(key);
@@ -232,7 +232,7 @@ public final class BiomeTileManager {
                 float u1 = u0 + 1.0f / mul;
                 float v0 = (float) (tz - pTz * mul) / mul;
                 float v1 = v0 + 1.0f / mul;
-                context.blit(parent.texture.getTextureView(), sampler, sx0, sy0, sx1, sy1, u0, u1, v0, v1);
+                context.blit(parent.texture.textureView(), sampler, sx0, sy0, sx1, sy1, u0, u1, v0, v1);
                 return;
             }
         }
@@ -250,7 +250,7 @@ public final class BiomeTileManager {
                     int x1 = cx == 0 ? midX : sx1;
                     CachedTile child = gpuTiles.get(new TileKey(seed, dim, cStep, tx * 2 + cx, tz * 2 + cz));
                     if (child != null) {
-                        context.blit(child.texture.getTextureView(), sampler, x0, y0, x1, y1, 0.0f, 1.0f, 0.0f, 1.0f);
+                        context.blit(child.texture.textureView(), sampler, x0, y0, x1, y1, 0.0f, 1.0f, 0.0f, 1.0f);
                     }
                 }
             }
@@ -280,9 +280,9 @@ public final class BiomeTileManager {
 
             TileKey k = done.key();
             String label = "seedbase_tile_" + k.blockStep() + "_" + k.tx() + "_" + k.tz();
-            DynamicTexture dynTex = new DynamicTexture(label, TILE_PX, TILE_PX, false);
-            NativeImage img = dynTex.getPixels();
-            if (img != null) {
+            GpuSampler nearestSampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
+            TextureResources texRes;
+            try (NativeImage img = new NativeImage(TILE_PX, TILE_PX, false)) {
                 int[] pixels = done.pixels();
                 for (int py = 0; py < TILE_PX; py++) {
                     int row = py * TILE_PX;
@@ -290,9 +290,9 @@ public final class BiomeTileManager {
                         img.setPixel(px, py, pixels[row + px]);
                     }
                 }
-                dynTex.upload();
+                texRes = TextureResources.from2dImage(() -> label, img, nearestSampler);
             }
-            gpuTiles.put(k, new CachedTile(dynTex));
+            gpuTiles.put(k, new CachedTile(texRes));
             uploads++;
         }
     }

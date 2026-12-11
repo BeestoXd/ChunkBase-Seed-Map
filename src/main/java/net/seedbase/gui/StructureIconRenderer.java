@@ -1,7 +1,7 @@
 package net.seedbase.gui;
 
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.client.gui.GuiPipeline;
 import net.minecraft.resources.Identifier;
 import net.seedbase.core.StructureType;
 
@@ -28,7 +28,7 @@ public final class StructureIconRenderer {
         int tintColor = completed ? 0x60FFFFFF : 0xFFFFFFFF;
 
         context.blit(
-                RenderPipelines.GUI_TEXTURED,
+                GuiPipeline.TEXTURED,
                 texture,
                 screenX,
                 screenY,
@@ -50,7 +50,7 @@ public final class StructureIconRenderer {
             int bx = screenX + width - badgeSize + 2;
             int by = screenY + height - badgeSize + 2;
             context.blit(
-                    RenderPipelines.GUI_TEXTURED,
+                    GuiPipeline.TEXTURED,
                     checkTex,
                     bx,
                     by,

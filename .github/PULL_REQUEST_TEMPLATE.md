@@ -24,7 +24,7 @@
 
 - [ ] `./gradlew clean build --no-daemon` compiles and packages cleanly on JDK 25
 - [ ] Verified in Singleplayer and/or Multiplayer client environment
-- [ ] Structure coordinates and variants verified against vanilla Minecraft `26.3` world generation (if locator code changed)
+- [ ] Structure coordinates and variants verified against vanilla Minecraft `26.4` world generation (if locator code changed)
 - [ ] Bumped `StructureDiskCache.getLocatorVersion` for any modified locator output format or coordinates
 - [ ] Attached screenshots or test output for visual / locator changes
 

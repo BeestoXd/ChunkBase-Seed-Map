@@ -6,13 +6,14 @@ import net.minecraft.core.HolderGetter;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.data.registries.VanillaRegistries;
+import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.biome.Biome;
-import net.minecraft.world.level.biome.BiomeResolver;
 import net.minecraft.world.level.biome.BiomeSource;
 import net.minecraft.world.level.biome.Climate;
 import net.minecraft.world.level.biome.MultiNoiseBiomeSource;
 import net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterList;
 import net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterLists;
+import net.minecraft.world.level.biome.NoiseBiomeResolver;
 import net.minecraft.world.level.biome.TheEndBiomeSource;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
@@ -31,7 +32,7 @@ public final class BiomeMapProvider {
     private static final BiomeMapProvider INSTANCE = new BiomeMapProvider();
 
     private record DimensionState(
-            BiomeResolver resolver,
+            NoiseBiomeResolver resolver,
             BiomeSource biomeSource,
             NoiseBasedChunkGenerator generator,
             RandomState randomState,
@@ -43,7 +44,7 @@ public final class BiomeMapProvider {
     private StructureType.Dimension cachedDimension = null;
     private final EnumMap<StructureType.Dimension, DimensionState> dimensionStates =
             new EnumMap<>(StructureType.Dimension.class);
-    private volatile BiomeResolver activeResolver = null;
+    private volatile NoiseBiomeResolver activeResolver = null;
     private volatile BiomeSource activeBiomeSource = null;
     private volatile NoiseBasedChunkGenerator activeGenerator = null;
     private volatile RandomState activeRandomState = null;
@@ -92,6 +93,7 @@ public final class BiomeMapProvider {
         OreVeinLocator.clearCache();
         DungeonLocator.clearCache();
         MineshaftLocator.clearCache();
+        RuinedPortalLocator.clearCache();
         UndergroundStructureOverlay.clearCache();
     }
 
@@ -154,32 +156,36 @@ public final class BiomeMapProvider {
             if (dimension == StructureType.Dimension.OVERWORLD) {
                 var noiseSettingsHolder = lookup.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(NoiseGeneratorSettings.OVERWORLD);
                 NoiseGeneratorSettings noiseSettings = noiseSettingsHolder.value();
-                RandomState randomState = RandomState.create(noiseGetter, seed, noiseSettings);
-                Climate.Sampler sampler = randomState.createClimateSampler(SamplerContext.EMPTY_UNCACHED);
-
                 Holder<MultiNoiseBiomeSourceParameterList> paramList = lookup
                         .lookupOrThrow(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST)
                         .getOrThrow(MultiNoiseBiomeSourceParameterLists.OVERWORLD);
                 MultiNoiseBiomeSource source = MultiNoiseBiomeSource.createFromPreset(paramList);
+                NoiseBasedChunkGenerator generator = new NoiseBasedChunkGenerator(source, noiseSettingsHolder);
+                LevelHeightAccessor heightAcc = LevelHeightAccessor.create(generator.getMinY(), generator.getGenDepth());
+                RandomState randomState = RandomState.createForGenerator(noiseGetter, seed, generator, heightAcc);
+                Climate.Sampler sampler = randomState.createClimateSampler(SamplerContext.EMPTY_UNCACHED);
+
                 this.activeResolver = source.createResolver(sampler);
                 this.activeBiomeSource = source;
-                this.activeGenerator = new NoiseBasedChunkGenerator(source, noiseSettingsHolder);
+                this.activeGenerator = generator;
                 this.activeRandomState = randomState;
                 this.activeFinalDensityFn = noiseSettings.noiseRouter().finalDensity();
 
             } else if (dimension == StructureType.Dimension.NETHER) {
                 var noiseSettingsHolder = lookup.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(NoiseGeneratorSettings.NETHER);
                 NoiseGeneratorSettings noiseSettings = noiseSettingsHolder.value();
-                RandomState randomState = RandomState.create(noiseGetter, seed, noiseSettings);
-                Climate.Sampler sampler = randomState.createClimateSampler(SamplerContext.EMPTY_UNCACHED);
-
                 Holder<MultiNoiseBiomeSourceParameterList> paramList = lookup
                         .lookupOrThrow(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST)
                         .getOrThrow(MultiNoiseBiomeSourceParameterLists.NETHER);
                 MultiNoiseBiomeSource source = MultiNoiseBiomeSource.createFromPreset(paramList);
+                NoiseBasedChunkGenerator generator = new NoiseBasedChunkGenerator(source, noiseSettingsHolder);
+                LevelHeightAccessor heightAcc = LevelHeightAccessor.create(generator.getMinY(), generator.getGenDepth());
+                RandomState randomState = RandomState.createForGenerator(noiseGetter, seed, generator, heightAcc);
+                Climate.Sampler sampler = randomState.createClimateSampler(SamplerContext.EMPTY_UNCACHED);
+
                 this.activeResolver = source.createResolver(sampler);
                 this.activeBiomeSource = source;
-                this.activeGenerator = new NoiseBasedChunkGenerator(source, noiseSettingsHolder);
+                this.activeGenerator = generator;
                 this.activeRandomState = randomState;
                 this.activeFinalDensityFn = noiseSettings.noiseRouter().finalDensity();
 
@@ -187,11 +193,13 @@ public final class BiomeMapProvider {
                 TheEndBiomeSource source = TheEndBiomeSource.create(biomeGetter);
                 var noiseSettingsHolder = lookup.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(NoiseGeneratorSettings.END);
                 NoiseGeneratorSettings noiseSettings = noiseSettingsHolder.value();
-                RandomState randomState = RandomState.create(noiseGetter, seed, noiseSettings);
+                NoiseBasedChunkGenerator generator = new NoiseBasedChunkGenerator(source, noiseSettingsHolder);
+                LevelHeightAccessor heightAcc = LevelHeightAccessor.create(generator.getMinY(), generator.getGenDepth());
+                RandomState randomState = RandomState.createForGenerator(noiseGetter, seed, generator, heightAcc);
                 Climate.Sampler sampler = randomState.createClimateSampler(SamplerContext.EMPTY_UNCACHED);
                 this.activeResolver = source.createResolver(sampler);
                 this.activeBiomeSource = source;
-                this.activeGenerator = new NoiseBasedChunkGenerator(source, noiseSettingsHolder);
+                this.activeGenerator = generator;
                 this.activeRandomState = randomState;
                 this.activeFinalDensityFn = noiseSettings.noiseRouter().finalDensity();
             }
@@ -225,12 +233,12 @@ public final class BiomeMapProvider {
         }
     }
 
-    public BiomeResolver getActiveResolver() {
+    public NoiseBiomeResolver getActiveResolver() {
         return activeResolver;
     }
 
     public int getBiomeColor(int blockX, int blockZ) {
-        BiomeResolver resolver = this.activeResolver;
+        NoiseBiomeResolver resolver = this.activeResolver;
         if (!initialized || resolver == null) {
             return 0xFF141920;
         }
@@ -260,7 +268,7 @@ public final class BiomeMapProvider {
     }
 
     public String getBiomeIdentifier(int blockX, int blockZ) {
-        BiomeResolver resolver = this.activeResolver;
+        NoiseBiomeResolver resolver = this.activeResolver;
         if (!initialized || resolver == null) {
             return null;
         }
@@ -287,7 +295,7 @@ public final class BiomeMapProvider {
     }
 
     public String getCaveBiomeIdentifier(int blockX, int quartY, int blockZ) {
-        BiomeResolver resolver = this.activeResolver;
+        NoiseBiomeResolver resolver = this.activeResolver;
         if (!initialized || resolver == null) {
             return null;
         }
@@ -340,11 +348,11 @@ public final class BiomeMapProvider {
             try {
                 int minY = (cachedDimension == StructureType.Dimension.OVERWORLD) ? -64 : 0;
                 int height = (cachedDimension == StructureType.Dimension.OVERWORLD) ? 384 : 128;
-                return generator.getBaseHeight(
+                return generator.getFirstFreeHeight(
                         blockX,
                         blockZ,
                         Heightmap.Types.WORLD_SURFACE_WG,
-                        net.minecraft.world.level.LevelHeightAccessor.create(minY, height),
+                        LevelHeightAccessor.create(minY, height),
                         randomState
                 );
             } catch (Throwable ignored) {}
@@ -360,11 +368,11 @@ public final class BiomeMapProvider {
             try {
                 int minY = (cachedDimension == StructureType.Dimension.OVERWORLD) ? -64 : 0;
                 int height = (cachedDimension == StructureType.Dimension.OVERWORLD) ? 384 : 128;
-                return generator.getBaseHeight(
+                return generator.getFirstFreeHeight(
                         blockX,
                         blockZ,
                         Heightmap.Types.WORLD_SURFACE_WG,
-                        net.minecraft.world.level.LevelHeightAccessor.create(minY, height),
+                        LevelHeightAccessor.create(minY, height),
                         randomState
                 );
             } catch (Throwable ignored) {}
@@ -379,15 +387,8 @@ public final class BiomeMapProvider {
             try {
                 int minY = (cachedDimension == StructureType.Dimension.OVERWORLD) ? -64 : 0;
                 int height = (cachedDimension == StructureType.Dimension.OVERWORLD) ? 384 : 128;
-                var heightAcc = net.minecraft.world.level.LevelHeightAccessor.create(minY, height);
-                int top = generator.getBaseHeight(blockX, blockZ, Heightmap.Types.WORLD_SURFACE_WG, heightAcc, randomState);
-                var col = generator.getBaseColumn(blockX, blockZ, heightAcc, randomState);
-                for (int y = Math.min(top, minY + height - 1); y >= minY; y--) {
-                    var state = col.getBlock(y);
-                    if (!state.isAir() && state.getFluidState().isEmpty()) {
-                        return y + 1;
-                    }
-                }
+                var heightAcc = LevelHeightAccessor.create(minY, height);
+                return generator.getFirstFreeHeight(blockX, blockZ, Heightmap.Types.OCEAN_FLOOR_WG, heightAcc, randomState);
             } catch (Throwable ignored) {}
         }
         return 40;

@@ -253,9 +253,9 @@ public final class StructureDiskCache {
             return 1;
         }
         return switch (type) {
-            case END_CITY -> 3;
-            case CAVE, OCEAN_RUIN, END_GATEWAY -> 2;
-            default -> 1;
+            case END_CITY -> 4;
+            case CAVE, OCEAN_RUIN, END_GATEWAY -> 3;
+            default -> 2;
         };
     }
 

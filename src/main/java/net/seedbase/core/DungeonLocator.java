@@ -30,7 +30,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Accurate Minecraft 26.3 Dungeon (Monster Room) locator.
+ * Accurate Minecraft 26.4 Dungeon (Monster Room) locator.
  * Evaluates Step-3 MonsterRoomFeature attempts against post-carve terrain, aquifers,
  * Step-2 Amethyst Geodes, and Step-3 Mineshaft corridor/room overlays.
  */

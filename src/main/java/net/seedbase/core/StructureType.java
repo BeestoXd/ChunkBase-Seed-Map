@@ -6,8 +6,8 @@ public enum StructureType {
     // Overworld
     BIOME("Biome", Category.OVERWORLD, Dimension.OVERWORLD, 0, 0, 0L, 64, 0xFF3498DB, "biome", "biome-icon.png"),
     VILLAGE("Village", Category.OVERWORLD, Dimension.OVERWORLD, 34, 8, 10387312L, 68, 0xFFE67E22, "village", "village-plains-icon.png"),
-    CAMP("Camp", Category.OVERWORLD, Dimension.OVERWORLD, 37, 8, 54129841L, 65, 0xFFE67E22, "camp", "abandoned-camp-icon.png"),
-    TRIAL_CHAMBER("Trial Chamber", Category.OVERWORLD, Dimension.OVERWORLD, 34, 12, 94251324L, -20, 0xFFD35400, "trial_chamber", "trial-chamber-icon.png"),
+    CAMP("Camp", Category.OVERWORLD, Dimension.OVERWORLD, 37, 8, 91231127L, 65, 0xFFE67E22, "camp", "abandoned-camp-icon.png"),
+    TRIAL_CHAMBER("Trial Chamber", Category.OVERWORLD, Dimension.OVERWORLD, 34, 12, 94251327L, -20, 0xFFD35400, "trial_chamber", "trial-chamber-icon.png"),
     TRAIL_RUINS("Trail Ruins", Category.OVERWORLD, Dimension.OVERWORLD, 34, 8, 83469867L, 60, 0xFFBA8C63, "trail_ruins", "trail-ruin-icon.png"),
     STRONGHOLD("Stronghold", Category.OVERWORLD, Dimension.OVERWORLD, 0, 0, 0L, 24, 0xFF2ECC71, "stronghold", "stronghold-icon.png"),
     ANCIENT_CITY("Ancient City", Category.OVERWORLD, Dimension.OVERWORLD, 24, 8, 20083232L, -51, 0xFF00D2D3, "ancient_city", "ancient-city-icon.png"),
@@ -39,7 +39,7 @@ public enum StructureType {
     NETHER_FORTRESS("Nether Fortress", Category.NETHER, Dimension.NETHER, 27, 4, 30084232L, 64, 0xFFC0392B, "nether_fortress", "nether-fortress2-icon.png"),
     BASTION("Bastion", Category.NETHER, Dimension.NETHER, 27, 4, 30084233L, 64, 0xFF3E2723, "bastion", "piglin-icon.png"),
     RUINED_PORTAL_NETHER("Ruined Portal", Category.NETHER, Dimension.NETHER, 25, 10, 34222645L, 50, 0xFF6A1B9A, "ruined_portal_nether", "ruined-portal-icon.png"),
-    NETHER_FOSSIL("Fossil", Category.NETHER, Dimension.NETHER, 2, 1, 30084235L, 50, 0xFFCFD8DC, "nether_fossil", "fossil-icon.png"),
+    NETHER_FOSSIL("Fossil", Category.NETHER, Dimension.NETHER, 2, 1, 14357921L, 50, 0xFFCFD8DC, "nether_fossil", "fossil-icon.png"),
 
     // The End
     END_CITY("End City", Category.END, Dimension.END, 20, 11, 10387313L, 60, 0xFFBA68C8, "end_city", "end-city-icon.png"),

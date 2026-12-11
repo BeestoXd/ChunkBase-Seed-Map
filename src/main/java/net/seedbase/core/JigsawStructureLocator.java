@@ -14,8 +14,8 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.util.Mth;
 import net.minecraft.util.Util;
 import net.minecraft.world.level.LevelHeightAccessor;
-import net.minecraft.world.level.biome.BiomeResolver;
 import net.minecraft.world.level.biome.Climate;
+import net.minecraft.world.level.biome.NoiseBiomeResolver;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.levelgen.Heightmap;
@@ -42,9 +42,10 @@ import java.util.function.Function;
 import java.util.function.Predicate;
 
 /**
- * Shared exact vanilla 26.3 Jigsaw structure start-piece evaluator.
+ * Shared exact vanilla 26.4 Jigsaw structure start-piece evaluator.
  * Replicates weighted entry selection, template rotation, optional start_jigsaw_name anchor
- * alignment, bounding-box center calculation, vertical bounds checks, and 3D biome validation.
+ * alignment, bounding-box center calculation, dimension-padding and corner-constraint checks,
+ * and 3D biome validation.
  */
 final class JigsawStructureLocator {
     private static final ConcurrentHashMap<Identifier, StructureTemplate> TEMPLATES = new ConcurrentHashMap<>();
@@ -57,12 +58,17 @@ final class JigsawStructureLocator {
             String poolPath,
             int startYMin,
             int startYMax,
+            int dimensionPadding,
             boolean projectToSurface,
             Identifier startJigsawName,
             Predicate<String> validBiome
     ) {
+        JigsawRule(String poolPath, int startYMin, int startYMax, boolean projectToSurface, Identifier startJigsawName, Predicate<String> validBiome) {
+            this(poolPath, startYMin, startYMax, 0, projectToSurface, startJigsawName, validBiome);
+        }
+
         JigsawRule(String poolPath, int startY, boolean projectToSurface, Identifier startJigsawName, Predicate<String> validBiome) {
-            this(poolPath, startY, startY, projectToSurface, startJigsawName, validBiome);
+            this(poolPath, startY, startY, 0, projectToSurface, startJigsawName, validBiome);
         }
     }
 
@@ -110,7 +116,7 @@ final class JigsawStructureLocator {
 
         LevelHeightAccessor heightAcc = LevelHeightAccessor.create(generator.getMinY(), generator.getGenDepth());
         Climate.Sampler climate = randomState.createClimateSampler(SamplerContext.EMPTY_UNCACHED);
-        BiomeResolver biomeResolver = generator.getBiomeSource().createResolver(climate);
+        NoiseBiomeResolver biomeResolver = generator.getBiomeSource().createResolver(climate);
 
         while (!pool.isEmpty()) {
             int roll = pickRand.nextInt(totalWeight);
@@ -148,7 +154,7 @@ final class JigsawStructureLocator {
             NoiseBasedChunkGenerator generator,
             RandomState randomState,
             LevelHeightAccessor heightAcc,
-            BiomeResolver biomeResolver,
+            NoiseBiomeResolver biomeResolver,
             HolderGetter<StructureTemplatePool> poolLookup,
             HolderGetter<Block> blockLookup
     ) {
@@ -202,8 +208,16 @@ final class JigsawStructureLocator {
                 ? startPos.getY() + generator.getFirstFreeHeight(centerX, centerZ, Heightmap.Types.WORLD_SURFACE_WG, heightAcc, randomState)
                 : pieceOrigin.getY();
 
-        int minBuildY = targetY - single.getGroundLevelDelta();
-        if (minBuildY < heightAcc.getMinY() || minBuildY + bb.getYSpan() - 1 > heightAcc.getMaxY()) {
+        int dy = targetY - (bb.minY() + single.getGroundLevelDelta());
+        BoundingBox movedBb = bb.moved(0, dy, 0);
+        if (rule.dimensionPadding() > 0) {
+            int minBound = heightAcc.getMinY() + rule.dimensionPadding();
+            int maxBound = heightAcc.getMaxY() - rule.dimensionPadding();
+            if (movedBb.minY() < minBound || movedBb.maxY() > maxBound) {
+                return Optional.empty();
+            }
+        }
+        if (single.getCornerConstraint().isPresent() && !single.getCornerConstraint().get().test(movedBb, randomState)) {
             return Optional.empty();
         }
 
@@ -224,9 +238,7 @@ final class JigsawStructureLocator {
             try (InputStream is = JigsawStructureLocator.class.getClassLoader().getResourceAsStream(path)) {
                 if (is == null) return null;
                 CompoundTag tag = NbtIo.readCompressed(is, NbtAccounter.unlimitedHeap());
-                StructureTemplate tpl = new StructureTemplate();
-                tpl.load(blockLookup, tag);
-                return tpl;
+                return StructureTemplate.load(blockLookup, tag);
             } catch (Exception e) {
                 return null;
             }

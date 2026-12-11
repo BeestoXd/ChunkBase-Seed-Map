@@ -45,7 +45,7 @@ import java.util.function.BooleanSupplier;
 import java.util.stream.IntStream;
 
 /**
- * Exact vanilla 26.3 Enchanted Golden Apple chest predictor for deterministic Overworld
+ * Exact vanilla 26.4 Enchanted Golden Apple chest predictor for deterministic Overworld
  * loot sources: Simple Dungeons ({@code simple_dungeon}) and Desert Temples ({@code desert_pyramid}).
  */
 final class GoldenAppleLocator {

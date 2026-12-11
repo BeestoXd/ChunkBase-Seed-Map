@@ -9,6 +9,7 @@ import net.minecraft.data.worldgen.Carvers;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.util.Mth;
+import net.minecraft.util.context.ContextMap;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.biome.Biome;
@@ -18,16 +19,14 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.CarverOutput;
 import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.levelgen.Aquifer;
-import net.minecraft.world.level.levelgen.Beardifier;
 import net.minecraft.world.level.levelgen.GenerationStep;
 import net.minecraft.world.level.levelgen.LegacyRandomSource;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
 import net.minecraft.world.level.levelgen.NoiseChunk;
 import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
 import net.minecraft.world.level.levelgen.RandomState;
-import net.minecraft.world.level.levelgen.WorldGenerationContext;
+import net.minecraft.world.level.levelgen.VerticalAnchor;
 import net.minecraft.world.level.levelgen.WorldgenRandom;
-import net.minecraft.world.level.levelgen.blending.Blender;
 import net.minecraft.world.level.levelgen.carver.WorldCarver;
 import net.minecraft.world.level.levelgen.densityfunction.DensityBufferPool;
 import net.minecraft.world.level.levelgen.densityfunction.DensityFunction;
@@ -83,7 +82,7 @@ final class CarvedTerrainHelper {
         final HolderLookup.Provider lookup;
         final NoiseGeneratorSettings ngs;
         final DensityFunction finalDensity;
-        final WorldGenerationContext wgc;
+        final VerticalAnchor.Context wgc;
         final WorldCarver[] carvers;
         final Noise geodeNoise;
         final int idxLavaUnderground;
@@ -105,7 +104,7 @@ final class CarvedTerrainHelper {
             this.lookup = lookup;
             this.ngs = generator.generatorSettings().value();
             this.finalDensity = this.ngs.noiseRouter().finalDensity();
-            this.wgc = new WorldGenerationContext(generator, OVERWORLD_HEIGHT);
+            this.wgc = VerticalAnchor.Context.from(generator, OVERWORLD_HEIGHT);
             this.carvers = resolveCarvers(lookup);
             this.geodeNoise = GEODE_NOISE_PARAMS.create(new WorldgenRandom(new LegacyRandomSource(seed)));
 
@@ -327,12 +326,24 @@ final class CarvedTerrainHelper {
 
     /** Per-chunk {@link NoiseChunk} and {@link Aquifer} cache mirroring vanilla Overworld fluid picking. */
     static final class ChunkAquiferCache implements AutoCloseable {
+        private static final int MAX_NOISE_CHUNKS = 32;
         private final RandomState rs;
         private final NoiseGeneratorSettings ngs;
         private final int minY;
         private final int heightY;
         private final Aquifer.FluidPicker picker;
-        private final Map<Long, NoiseChunk> chunks = new HashMap<>();
+        private final Map<Long, NoiseChunk> chunks = new LinkedHashMap<>(48, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<Long, NoiseChunk> eldest) {
+                if (size() <= MAX_NOISE_CHUNKS) {
+                    return false;
+                }
+                synchronized (rs) {
+                    eldest.getValue().close();
+                }
+                return true;
+            }
+        };
 
         ChunkAquiferCache(RandomState rs, NoiseGeneratorSettings ngs) {
             this.rs = rs;
@@ -359,8 +370,12 @@ final class CarvedTerrainHelper {
             if (nc == null) {
                 synchronized (rs) {
                     nc = new NoiseChunk(
-                            rs, Beardifier.EMPTY, ngs, picker, Blender.empty(),
-                            new DensityVolume(16, heightY, 16, cx << 4, minY, cz << 4)
+                            rs,
+                            new DensityVolume(16, heightY, 16, cx << 4, minY, cz << 4),
+                            ContextMap.EMPTY,
+                            ngs.noiseRouter().finalDensity(),
+                            ngs.aquifers().orElse(null),
+                            picker
                     );
                 }
                 chunks.put(key, nc);

@@ -4,9 +4,9 @@ import net.minecraft.core.Holder;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.BiomeManager;
-import net.minecraft.world.level.biome.BiomeResolver;
 import net.minecraft.world.level.biome.BiomeSource;
 import net.minecraft.world.level.biome.Climate;
+import net.minecraft.world.level.biome.NoiseBiomeResolver;
 import net.minecraft.world.level.levelgen.RandomState;
 import net.minecraft.world.level.levelgen.densityfunction.DensityBufferPool;
 import net.minecraft.world.level.levelgen.densityfunction.DensityFunction;
@@ -20,7 +20,7 @@ import java.util.IdentityHashMap;
 import java.util.function.BooleanSupplier;
 
 /**
- * Renders 100% accurate terrain-shaded biome tiles using Minecraft 26.3 density functions
+ * Renders 100% accurate terrain-shaded biome tiles using Minecraft 26.4 density functions
  * (sloped_cheese shoreline crossing, overworld offset elevation, Nether/End cavern & void
  * density) and Xaero-style directional NW slope lighting.
  */
@@ -143,7 +143,7 @@ public final class WorldTerrainProvider {
 
             // Sample biomes cleanly (Voronoi 1x1 precision for high-zoom LODs, quart sampling for overview)
             Climate.Sampler climate = rs.createClimateSampler(sctx);
-            BiomeResolver rawResolver = biomeSource.createResolver(climate);
+            NoiseBiomeResolver rawResolver = biomeSource.createResolver(climate);
             int quartY = (dimension == StructureType.Dimension.OVERWORLD) ? 64 : 16;
 
             IdentityHashMap<Biome, BiomeVisual> visualCache = new IdentityHashMap<>(32);
@@ -167,8 +167,8 @@ public final class WorldTerrainProvider {
                     }
                 }
                 voronoiManager = new BiomeManager((qx, qy, qz) -> {
-                    int lx = Mth.clamp(qx - minQX, 0, qW - 1);
-                    int lz = Mth.clamp(qz - minQZ, 0, qH - 1);
+                    int lx = Math.clamp(qx - minQX, 0, qW - 1);
+                    int lz = Math.clamp(qz - minQZ, 0, qH - 1);
                     return quartGrid[lz * qW + lx];
                 }, BiomeManager.obfuscateSeed(seed));
             }
@@ -251,13 +251,13 @@ public final class WorldTerrainProvider {
             for (int fz = 0; fz < stride; fz++) {
                 if ((fz & 15) == 0 && isCancelled.getAsBoolean()) return false;
                 float gz = (fz * blockStep) * invOffStep;
-                int iz = Mth.clamp((int) gz, 0, offW - 2);
+                int iz = Math.clamp((int) gz, 0, offW - 2);
                 float tz = gz - iz;
                 int rowBase = fz * stride;
 
                 for (int fx = 0; fx < stride; fx++) {
                     float gx = (fx * blockStep) * invOffStep;
-                    int ix = Mth.clamp((int) gx, 0, offW - 2);
+                    int ix = Math.clamp((int) gx, 0, offW - 2);
                     float tx = gx - ix;
 
                     float o00 = offBuf.get(offVol.indexUnchecked(ix, 0, iz));
@@ -308,13 +308,13 @@ public final class WorldTerrainProvider {
             float invStep = 1.0f / gStep;
             for (int fz = 0; fz < stride; fz++) {
                 float gz = (fz * blockStep) * invStep;
-                int iz = Mth.clamp((int) gz, 0, gW - 2);
+                int iz = Math.clamp((int) gz, 0, gW - 2);
                 float tz = gz - iz;
                 int rowBase = fz * stride;
 
                 for (int fx = 0; fx < stride; fx++) {
                     float gx = (fx * blockStep) * invStep;
-                    int ix = Mth.clamp((int) gx, 0, gW - 2);
+                    int ix = Math.clamp((int) gx, 0, gW - 2);
                     float tx = gx - ix;
 
                     float f32 = bilerp(b32, vol32, ix, iz, tx, tz);
@@ -366,13 +366,13 @@ public final class WorldTerrainProvider {
             float invStep = 1.0f / gStep;
             for (int fz = 0; fz < stride; fz++) {
                 float gz = (fz * blockStep) * invStep;
-                int iz = Mth.clamp((int) gz, 0, gW - 2);
+                int iz = Math.clamp((int) gz, 0, gW - 2);
                 float tz = gz - iz;
                 int rowBase = fz * stride;
 
                 for (int fx = 0; fx < stride; fx++) {
                     float gx = (fx * blockStep) * invStep;
-                    int ix = Mth.clamp((int) gx, 0, gW - 2);
+                    int ix = Math.clamp((int) gx, 0, gW - 2);
                     float tx = gx - ix;
 
                     float f48 = bilerp(b48, vol48, ix, iz, tx, tz);
@@ -401,7 +401,7 @@ public final class WorldTerrainProvider {
             int gStep
     ) {
         if (gStep >= 32) {
-            // Avoid expanding 26.3 cell caches across multi-kilometer spans when zoomed way out.
+            // Avoid expanding 26.4 cell caches across multi-kilometer spans when zoomed way out.
             DensitySampler.sampleVolumeNaive(SamplerContext.EMPTY_UNCACHED, buf, vol, sampler);
         } else {
             sampler.sampleVolume(sctx, buf, vol);
@@ -463,15 +463,15 @@ public final class WorldTerrainProvider {
             float slopeScale,
             StructureType.Dimension dim
     ) {
-        float vSlope = Mth.clamp((hShade - hNorth) / slopeScale, -6.0f, 6.0f);
-        float dSlope = Mth.clamp((hShade - hNW) / slopeScale, -6.0f, 6.0f);
+        float vSlope = Math.clamp((hShade - hNorth) / slopeScale, -6.0f, 6.0f);
+        float dSlope = Math.clamp((hShade - hNW) / slopeScale, -6.0f, 6.0f);
 
         // Xaero-style NW directional normal light: normal = (vSlope - dSlope, 1.0, -vSlope)
         float nX = vSlope - dSlope;
         float nZ = -vSlope;
         float invLen = 1.0f / (float) Math.sqrt(nX * nX + 2.4f + nZ * nZ);
         float directional = (1.55f + 0.62f * (vSlope + 0.45f * dSlope)) * invLen;
-        float slopeFactor = Mth.clamp(directional, 0.70f, 1.24f);
+        float slopeFactor = Math.clamp(directional, 0.70f, 1.24f);
 
         if (kind == 3) {
             // End Void: deep cosmic dark slate with subtle 6% biome hint
@@ -480,7 +480,7 @@ public final class WorldTerrainProvider {
 
         if (kind == 2) {
             // Nether Lava Sea: warm glowing magma orange-red lightly tinted by biome
-            float magmaVar = Mth.clamp(0.92f + (hCurr - 31.0f) * 0.015f, 0.80f, 1.08f);
+            float magmaVar = Math.clamp(0.92f + (hCurr - 31.0f) * 0.015f, 0.80f, 1.08f);
             int lavaBase = blendColor(0xFFD94E18, vis.landColor, 0.18f);
             return scaleRgb(lavaBase, magmaVar, 0);
         }
@@ -502,11 +502,11 @@ public final class WorldTerrainProvider {
 
         // Solid Land: combine gentle hypsometric altitude gradient + Xaero NW slope shading
         float altBias = (dim == StructureType.Dimension.OVERWORLD)
-                ? Mth.clamp(0.90f + (hCurr - 64.0f) / 360.0f, 0.82f, 1.18f)
-                : Mth.clamp(0.88f + (hCurr - 48.0f) / 140.0f, 0.82f, 1.14f);
+                ? Math.clamp(0.90f + (hCurr - 64.0f) / 360.0f, 0.82f, 1.18f)
+                : Math.clamp(0.88f + (hCurr - 48.0f) / 140.0f, 0.82f, 1.14f);
 
         // Crisp subtle coastline rim highlight on land immediately adjacent to sea level
-        float finalFactor = Mth.clamp(altBias * slopeFactor, 0.64f, 1.28f);
+        float finalFactor = Math.clamp(altBias * slopeFactor, 0.64f, 1.28f);
         return scaleRgb(vis.landColor, finalFactor, 0);
     }
 
@@ -515,13 +515,13 @@ public final class WorldTerrainProvider {
         int r = Math.round(((rgbA >> 16) & 0xFF) * tA + ((rgbB >> 16) & 0xFF) * tB);
         int g = Math.round(((rgbA >> 8) & 0xFF) * tA + ((rgbB >> 8) & 0xFF) * tB);
         int b = Math.round((rgbA & 0xFF) * tA + (rgbB & 0xFF) * tB);
-        return 0xFF000000 | (Mth.clamp(r, 0, 255) << 16) | (Mth.clamp(g, 0, 255) << 8) | Mth.clamp(b, 0, 255);
+        return 0xFF000000 | (Math.clamp(r, 0, 255) << 16) | (Math.clamp(g, 0, 255) << 8) | Math.clamp(b, 0, 255);
     }
 
     private static int scaleRgb(int argb, float factor, int additiveLift) {
-        int r = Mth.clamp(Math.round(((argb >> 16) & 0xFF) * factor) + additiveLift, 0, 255);
-        int g = Mth.clamp(Math.round(((argb >> 8) & 0xFF) * factor) + additiveLift, 0, 255);
-        int b = Mth.clamp(Math.round((argb & 0xFF) * factor) + additiveLift, 0, 255);
+        int r = Math.clamp(Math.round(((argb >> 16) & 0xFF) * factor) + additiveLift, 0, 255);
+        int g = Math.clamp(Math.round(((argb >> 8) & 0xFF) * factor) + additiveLift, 0, 255);
+        int b = Math.clamp(Math.round((argb & 0xFF) * factor) + additiveLift, 0, 255);
         return 0xFF000000 | (r << 16) | (g << 8) | b;
     }
 }

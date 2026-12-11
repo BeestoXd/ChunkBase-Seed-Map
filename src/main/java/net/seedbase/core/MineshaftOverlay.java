@@ -36,7 +36,7 @@ final class MineshaftOverlay {
     private static final BlockState WALL_TORCH = Blocks.WALL_TORCH.defaultBlockState();
     private static final BlockState CHAIN = Blocks.IRON_CHAIN.defaultBlockState();
     private static final StructurePieceSerializationContext EMPTY_SER_CTX =
-            new StructurePieceSerializationContext(null, null, null);
+            new StructurePieceSerializationContext(null, null);
 
     private MineshaftOverlay() {}
 
