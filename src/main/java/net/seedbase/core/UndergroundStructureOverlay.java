@@ -92,7 +92,7 @@ import java.util.stream.Stream;
  * and post-Step-3 ({@code stronghold}, {@code ancient_city}).
  */
 final class UndergroundStructureOverlay {
-    private static final int MAX_CACHED_STARTS = 128;
+    private static final int MAX_CACHED_STARTS = 512;
 
     private record StartKey(long seed, int kindOrdinal, int chunkX, int chunkZ) {}
 
@@ -176,6 +176,16 @@ final class UndergroundStructureOverlay {
             new StructureSpec(BuiltinStructures.TRIAL_CHAMBERS, BuiltinStructureSets.TRIAL_CHAMBERS, 9)
     };
 
+    /**
+     * Structures that can reach into ice caves floors before {@code ice_crevasse} runs:
+     * mineshafts and trial chambers (UNDERGROUND_STRUCTURES) and strongholds (STRONGHOLDS).
+     */
+    private static final StructureSpec[] ICE_CAVE_SPECS = {
+            new StructureSpec(BuiltinStructures.MINESHAFT, BuiltinStructureSets.MINESHAFTS, 8),
+            new StructureSpec(BuiltinStructures.TRIAL_CHAMBERS, BuiltinStructureSets.TRIAL_CHAMBERS, 9),
+            new StructureSpec(BuiltinStructures.STRONGHOLD, BuiltinStructureSets.STRONGHOLDS, 10)
+    };
+
     private static final StructureSpec[] POST_STEP3_SPECS = {
             new StructureSpec(BuiltinStructures.STRONGHOLD, BuiltinStructureSets.STRONGHOLDS, 10),
             new StructureSpec(BuiltinStructures.ANCIENT_CITY, BuiltinStructureSets.ANCIENT_CITIES, 9)
@@ -189,6 +199,7 @@ final class UndergroundStructureOverlay {
         final ChunkAccess dummyChunk;
         final List<CompiledSpec> preSpecs;
         final List<CompiledSpec> postSpecs;
+        final List<CompiledSpec> iceSpecs;
 
         private Engine() {
             DirectoryValidator validator = new DirectoryValidator(p -> true);
@@ -238,6 +249,7 @@ final class UndergroundStructureOverlay {
             prewarmTemplates(bundle.ra(), this.templateManager);
             this.preSpecs = compileSpecs(bundle.ra(), PRE_STEP3_SPECS, 0);
             this.postSpecs = compileSpecs(bundle.ra(), POST_STEP3_SPECS, PRE_STEP3_SPECS.length);
+            this.iceSpecs = compileSpecs(bundle.ra(), ICE_CAVE_SPECS, PRE_STEP3_SPECS.length + POST_STEP3_SPECS.length);
         }
 
         private static RepositorySource createProcessorCompatSource() {
@@ -426,6 +438,11 @@ final class UndergroundStructureOverlay {
         START_CACHE.clear();
     }
 
+    /** Full vanilla worldgen registries (placed features, biomes, noise settings) loaded from the built-in datapack. */
+    static RegistryAccess.Frozen engineRegistryAccess() {
+        return getEngine().registryAccess;
+    }
+
     private static Engine getEngine() {
         Engine e = cachedEngine;
         if (e == null) {
@@ -460,6 +477,48 @@ final class UndergroundStructureOverlay {
     ) {
         Engine engine = getEngine();
         return findStarts(engine, engine.postSpecs, cctx, bctx, tileOriginChunkX, tileOriginChunkZ, tileSizeChunks);
+    }
+
+    /** Mineshaft, trial chamber and stronghold starts with a piece within one chunk of the given chunk. */
+    static TileStarts findIceCaveStarts(
+            CarvedTerrainHelper.CarvedContext cctx,
+            ExactStructureHelper.BiomeContext bctx,
+            int chunkX,
+            int chunkZ
+    ) {
+        Engine engine = getEngine();
+        return findStarts(engine, engine.iceSpecs, cctx, bctx, chunkX, chunkZ, 1);
+    }
+
+    /**
+     * Places, through vanilla piece code, every start in {@code starts} that belongs to decoration step
+     * {@code stepOrdinal}, the way ChunkGenerator#applyBiomeDecoration does before that step's features.
+     */
+    static void placeStartsForStep(
+            TileStarts starts,
+            WorldGenLevel level,
+            net.minecraft.world.level.chunk.ChunkGenerator generator,
+            long decorationSeed,
+            int stepOrdinal,
+            int chunkX,
+            int chunkZ
+    ) {
+        if (starts.isEmpty()) return;
+        int cMinX = chunkX << 4;
+        int cMinZ = chunkZ << 4;
+        BoundingBox chunkBB = new BoundingBox(cMinX, -64, cMinZ, cMinX + 15, 319, cMinZ + 15);
+        ChunkPos chunkPos = new ChunkPos(chunkX, chunkZ);
+        WorldgenRandom rand = new WorldgenRandom(new XoroshiroRandomSource(0L));
+        int lastIdx = -1;
+        for (StartEntry entry : starts.entries) {
+            if (entry.spec.stepOrdinal != stepOrdinal) continue;
+            if (!entry.intersectsAnyPiece(cMinX, -64, cMinZ, cMinX + 15, 319, cMinZ + 15)) continue;
+            if (entry.spec.featureIndexInStep != lastIdx) {
+                rand.setFeatureSeed(decorationSeed, entry.spec.featureIndexInStep, stepOrdinal);
+                lastIdx = entry.spec.featureIndexInStep;
+            }
+            entry.start.placeInChunk(level, null, generator, rand, chunkBB, chunkPos);
+        }
     }
 
     private static TileStarts findStarts(
@@ -574,7 +633,8 @@ final class UndergroundStructureOverlay {
             for (int gz = minGz; gz <= maxGz; gz++) {
                 ChunkPos sc = rsp.getPotentialStructureChunk(seed, gx * spacing, gz * spacing);
                 if (sc.x() >= minCx - rad && sc.x() <= maxCx + rad
-                        && sc.z() >= minCz - rad && sc.z() <= maxCz + rad) {
+                        && sc.z() >= minCz - rad && sc.z() <= maxCz + rad
+                        && rsp.applyAdditionalChunkRestrictions(sc.x(), sc.z(), seed)) {
                     if (hits == null) hits = new ArrayList<>(2);
                     hits.add(sc);
                 }

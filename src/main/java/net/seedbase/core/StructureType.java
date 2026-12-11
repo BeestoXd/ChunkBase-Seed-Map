@@ -34,6 +34,8 @@ public enum StructureType {
     IGLOO("Igloo", Category.OVERWORLD, Dimension.OVERWORLD, 32, 8, 14357618L, 65, 0xFFE0F7FA, "igloo", "igloo2-icon.png"),
     GOLDEN_APPLE("Golden Apple", Category.OVERWORLD, Dimension.OVERWORLD, 0, 0, 0L, -51, 0xFFFFD700, "golden_apple", "golden-apple-icon.png"),
     DESERT_WELL("Desert Well", Category.OVERWORLD, Dimension.OVERWORLD, 0, 0, 0L, 65, 0xFFD7CCC8, "desert_well", "desert-well-icon.png"),
+    ICE_CAVES("Ice Caves", Category.OVERWORLD, Dimension.OVERWORLD, 0, 0, 0L, 0, 0xFF7FA8D6, "ice_caves", "ice-caves-icon.png"),
+    ICE_CREVASSE("Ice Crevasse", Category.OVERWORLD, Dimension.OVERWORLD, 0, 0, 0L, 0, 0xFFA5D8F3, "ice_crevasse", "ice-crevasse-icon.png"),
 
     // Nether
     NETHER_FORTRESS("Nether Fortress", Category.NETHER, Dimension.NETHER, 27, 4, 30084232L, 64, 0xFFC0392B, "nether_fortress", "nether-fortress2-icon.png"),
@@ -170,6 +172,9 @@ public enum StructureType {
         }
         if ("treasure".equalsIgnoreCase(id)) {
             return BURIED_TREASURE;
+        }
+        if ("crevasse".equalsIgnoreCase(id)) {
+            return ICE_CREVASSE;
         }
         if ("abandoned_camp".equalsIgnoreCase(id)) {
             return CAMP;
