@@ -473,6 +473,72 @@ jobs:
                   desc = desc[0].upper() + desc[1:]
               return desc
 
+          VERB_PREFIX = {"added": "Add", "fixed": "Fixed", "changed": "Changed", "improved": "Improved"}
+          # Imperative verbs commit and PR subjects open with. A bullet that already starts with
+          # one of these (in any inflection) keeps its own wording instead of getting a prefix.
+          LEADING_VERBS = """
+              add fix change improve update implement introduce resolve prevent correct optimize optimise
+              refactor remove rework replace rename restore sync bump use skip restrict confirm allow avoid
+              enable disable ensure handle keep make move show hide stop start drop guard respect treat
+              return read write rewrite set reset let split merge extract expose apply align adjust honor
+              honour ignore include exclude clean clear clamp simplify speed reduce increase decrease raise
+              lower switch swap convert compute calculate recompute recalculate derive detect check verify
+              validate query fetch preserve persist save store reuse share wire hook register unregister
+              migrate port backport revert deprecate delete log warn report throw catch retry defer delay
+              debounce throttle run build rebuild generate regenerate create emit draw paint display
+              highlight open close select scale sanitize normalize parse format encode decode compare replay
+              cap tighten relax loosen widen narrow shrink grow expand collapse center centre snap round
+              group dedupe deduplicate unify consolidate gate toggle invalidate refresh reload resync prefer
+              pass forward propagate follow mirror account bound
+          """.split()
+          # Words that read as a verb in a commit subject ("Render map tiles ...") but usually as a
+          # noun at the start of an issue title ("Render distance ignored"). Issue titles get a prefix.
+          AMBIGUOUS_VERBS = """
+              render cache map match target scope anchor spawn sample load test seed pin filter label limit
+              support track mark sort offset shift place
+          """.split()
+          IRREGULAR_VERB_FORMS = {
+              "made", "kept", "shown", "hid", "hidden", "split", "read", "rewrote", "rewritten", "ran",
+              "built", "rebuilt", "threw", "thrown", "caught", "drew", "drawn", "wrote", "written", "grew",
+              "grown", "shrank", "shrunk", "led", "let", "set", "reset", "cut",
+          }
+
+          def verb_forms(base):
+              forms = {base, base + "s", base + "es", base + "ed", base + "ing"}
+              if base.endswith("e"):
+                  forms |= {base + "d", base[:-1] + "ing"}
+              if base.endswith("y") and len(base) > 1 and base[-2] not in "aeiou":
+                  forms |= {base[:-1] + "ies", base[:-1] + "ied"}
+              if re.fullmatch(r'.*[^aeiou][aeiou][bdgklmnprt]', base):
+                  forms |= {base + base[-1] + "ed", base + base[-1] + "ing"}
+              return forms
+
+          COMMIT_VERB_WORDS = set(IRREGULAR_VERB_FORMS)
+          for _v in LEADING_VERBS + AMBIGUOUS_VERBS:
+              COMMIT_VERB_WORDS |= verb_forms(_v)
+          ISSUE_VERB_WORDS = set(IRREGULAR_VERB_FORMS)
+          for _v in LEADING_VERBS:
+              ISSUE_VERB_WORDS |= verb_forms(_v)
+          KEEP_CASE_WORDS = {"minecraft", "fabric", "seedbase", "chunkbase", "i"}
+
+          def starts_with_verb(text, from_issue):
+              verbs = ISSUE_VERB_WORDS if from_issue else COMMIT_VERB_WORDS
+              first = re.sub(r"^[\W_]+|[\W_]+$", "", text.split(" ", 1)[0]).lower()
+              if not first:
+                  return False
+              # "auto-sync", "re-render": judge by the last hyphen segment too.
+              return first in verbs or first.rsplit("-", 1)[-1] in verbs
+
+          def with_verb_prefix(text, verb, from_issue=False):
+              # Leave bullets that already open with an action verb alone, so "Fix X" never becomes
+              # "Fixed Fix X" and "Use X" never becomes "Fixed use X".
+              if not text or starts_with_verb(text, from_issue):
+                  return text
+              first = text.split(" ", 1)[0]
+              if first.lower() not in KEEP_CASE_WORDS and first[1:] == first[1:].lower():
+                  text = text[0].lower() + text[1:]
+              return f"{verb} {text}"
+
           def classify_issue(issue_obj):
               labels = {lbl.get("name", "").strip().lower() for lbl in issue_obj.get("labels", []) if isinstance(lbl, dict)}
               if labels & excluded_issue_labels:
@@ -603,9 +669,18 @@ jobs:
               else:
                   category = "changed"
 
+              # classify_issue() only yields "changed" for performance-labelled issues/PRs.
+              improved = (
+                  commit_type == "perf"
+                  or issue_category == "changed"
+                  or (owner_pr is not None and classify_issue(pull_requests[owner_pr]) == "changed")
+                  or bool(re.match(r'^(perf|optimi[sz]e|optimi[sz]ing)\b', cleaned, re.IGNORECASE))
+              )
+
               entries.append({
                   "text": cleaned,
                   "category": category,
+                  "improved": improved,
                   "issues": valid_issues,
                   "tokens": token_set(cleaned),
               })
@@ -637,7 +712,8 @@ jobs:
                   if inum in covered_issues:
                       continue
                   iss = real_issues[inum]
-                  icat = classify_issue(iss) or "changed"
+                  raw_icat = classify_issue(iss)
+                  icat = raw_icat or "changed"
                   ititle = clean_description(iss.get("title") or "")
                   if not ititle or is_non_mod_description(ititle):
                       continue
@@ -653,6 +729,7 @@ jobs:
                                   ent["issues"].append(inum)
                                   if icat in {"added", "fixed", "changed"}:
                                       ent["category"] = icat
+                                      ent["improved"] = icat == "changed"
                                   covered_issues.add(inum)
                                   matched_existing = True
                                   break
@@ -661,6 +738,8 @@ jobs:
                       entries.append({
                           "text": ititle,
                           "category": icat,
+                          "improved": raw_icat == "changed",
+                          "from_issue": True,
                           "issues": [inum],
                           "tokens": itokens,
                       })
@@ -674,7 +753,9 @@ jobs:
               if ent["issues"]:
                   refs = ", ".join(f"#{i}" for i in dict.fromkeys(ent["issues"]))
                   suffix = f" ({refs})"
-              bullet = f"{ent['text']}{suffix}"
+              verb_key = "improved" if ent["category"] == "changed" and ent.get("improved") else ent["category"]
+              text = with_verb_prefix(ent["text"], VERB_PREFIX.get(verb_key, "Changed"), ent.get("from_issue", False))
+              bullet = f"{text}{suffix}"
               if ent["category"] == "added":
                   added_items.append(bullet)
               elif ent["category"] == "fixed":
