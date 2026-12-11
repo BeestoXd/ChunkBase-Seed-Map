@@ -345,38 +345,44 @@ public final class DungeonLocator {
                                 }
                             }
 
+                            // A room that reaches into a neighbouring chunk can meet that neighbour's mineshaft or
+                            // trial chamber pieces, but only if the neighbour was decorated first, which vanilla
+                            // does not fix. Check the room both ways and leave it out when the answers differ.
+                            Map<Long, BlockState> withNeighbourOv = null;
+                            if (hasMsOverlap || hasUgOverlap) {
+                                for (int ncx = x0 >> 4; ncx <= (x0 + w - 1) >> 4; ncx++) {
+                                    for (int ncz = z0 >> 4; ncz <= (z0 + l - 1) >> 4; ncz++) {
+                                        if (ncx == cx && ncz == cz) continue;
+                                        int nMinX = Math.max(x0, ncx << 4), nMaxX = Math.min(x0 + w - 1, (ncx << 4) + 15);
+                                        int nMinZ = Math.max(z0, ncz << 4), nMaxZ = Math.min(z0 + l - 1, (ncz << 4) + 15);
+                                        boolean touches = (hasMsOverlap && msStarts.intersectsBox(nMinX, ry - 2, nMinZ, nMaxX, ry + 4, nMaxZ))
+                                                || (hasUgOverlap && ugStarts.intersectsBox(nMinX, ry - 2, nMinZ, nMaxX, ry + 4, nMaxZ));
+                                        if (!touches) continue;
+                                        if (step3ChunkOverlays == null) {
+                                            step3ChunkOverlays = new HashMap<>();
+                                        }
+                                        Map<Long, BlockState> nOv = getOrBuildStep3ChunkOverlay(
+                                                step3ChunkOverlays, msStarts, ugStarts,
+                                                cctx, bctx, biomeMgr, preStep3Blocks, tileGeodes, ncx, ncz
+                                        );
+                                        if (nOv.isEmpty()) continue;
+                                        if (withNeighbourOv == null) {
+                                            withNeighbourOv = activeStep3Ov == null ? new HashMap<>() : new HashMap<>(activeStep3Ov);
+                                        }
+                                        withNeighbourOv.putAll(nOv);
+                                    }
+                                }
+                            }
+
                             DensityVolume vol = new DensityVolume(w, 7, l, x0, ry - 2, z0);
                             try (ScopedDensityBuffer buf = sctx.acquireBuffer(vol)) {
                                 df.sampleVolume(sctx, buf, vol);
-                                boolean ok = true;
-                                int openings = 0;
-                                outer:
-                                for (int lx = 0; lx < w; lx++) {
-                                    for (int lz = 0; lz < l; lz++) {
-                                        int wx = x0 + lx;
-                                        int wz = z0 + lz;
-                                        if (!isEffectiveSolid(buf.get(vol.indexUnchecked(lx, 1, lz)), aqCache, carveBits,
-                                                tileOriginX, tileOriginZ, cctx, overlapGeodes, activeStep3Ov, wx, ry - 1, wz)
-                                                || !isEffectiveSolid(buf.get(vol.indexUnchecked(lx, 6, lz)), aqCache, carveBits,
-                                                tileOriginX, tileOriginZ, cctx, overlapGeodes, activeStep3Ov, wx, ry + 4, wz)) {
-                                            ok = false;
-                                            break outer;
-                                        }
-                                        if (lx == 0 || lx == w - 1 || lz == 0 || lz == l - 1) {
-                                            boolean a0 = isEffectiveAir(buf.get(vol.indexUnchecked(lx, 2, lz)), aqCache, carveBits,
-                                                    tileOriginX, tileOriginZ, cctx, overlapGeodes, activeStep3Ov, wx, ry, wz);
-                                            if (a0) {
-                                                boolean a1 = isEffectiveAir(buf.get(vol.indexUnchecked(lx, 3, lz)), aqCache, carveBits,
-                                                        tileOriginX, tileOriginZ, cctx, overlapGeodes, activeStep3Ov, wx, ry + 1, wz);
-                                                if (a1 && ++openings > 5) {
-                                                    ok = false;
-                                                    break outer;
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                                if (!ok || openings < 1) {
+                                boolean ok = isValidRoom(buf, vol, w, l, x0, z0, ry, aqCache, carveBits,
+                                        tileOriginX, tileOriginZ, cctx, overlapGeodes, activeStep3Ov);
+                                boolean orderDependent = withNeighbourOv != null
+                                        && ok != isValidRoom(buf, vol, w, l, x0, z0, ry, aqCache, carveBits,
+                                        tileOriginX, tileOriginZ, cctx, overlapGeodes, withNeighbourOv);
+                                if (!ok) {
                                     continue;
                                 }
 
@@ -411,6 +417,10 @@ public final class DungeonLocator {
                                     )) {
                                         continue;
                                     }
+                                }
+                                if (orderDependent) {
+                                    chests.subList(chestStartIdx, chests.size()).clear();
+                                    continue;
                                 }
                                 addCandidate(found, rx, ry, rz, cx, cz, mob);
                             }
@@ -659,6 +669,42 @@ public final class DungeonLocator {
                 chests.remove(i);
             }
         }
+    }
+
+    /**
+     * MonsterRoomFeature's checks: solid floor and ceiling under the whole room, and between one and
+     * five two-high openings in the wall ring.
+     */
+    private static boolean isValidRoom(
+            ScopedDensityBuffer buf, DensityVolume vol, int w, int l, int x0, int z0, int ry,
+            ChunkAquiferCache aqCache, long[] carveBits, int tileOriginX, int tileOriginZ,
+            CarvedContext cctx, List<GeodePlacement> geodes, Map<Long, BlockState> step3Ov
+    ) {
+        int openings = 0;
+        for (int lx = 0; lx < w; lx++) {
+            for (int lz = 0; lz < l; lz++) {
+                int wx = x0 + lx;
+                int wz = z0 + lz;
+                if (!isEffectiveSolid(buf.get(vol.indexUnchecked(lx, 1, lz)), aqCache, carveBits,
+                        tileOriginX, tileOriginZ, cctx, geodes, step3Ov, wx, ry - 1, wz)
+                        || !isEffectiveSolid(buf.get(vol.indexUnchecked(lx, 6, lz)), aqCache, carveBits,
+                        tileOriginX, tileOriginZ, cctx, geodes, step3Ov, wx, ry + 4, wz)) {
+                    return false;
+                }
+                if (lx == 0 || lx == w - 1 || lz == 0 || lz == l - 1) {
+                    boolean a0 = isEffectiveAir(buf.get(vol.indexUnchecked(lx, 2, lz)), aqCache, carveBits,
+                            tileOriginX, tileOriginZ, cctx, geodes, step3Ov, wx, ry, wz);
+                    if (a0) {
+                        boolean a1 = isEffectiveAir(buf.get(vol.indexUnchecked(lx, 3, lz)), aqCache, carveBits,
+                                tileOriginX, tileOriginZ, cctx, geodes, step3Ov, wx, ry + 1, wz);
+                        if (a1 && ++openings > 5) {
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+        return openings >= 1;
     }
 
     private static boolean isEffectiveSolid(

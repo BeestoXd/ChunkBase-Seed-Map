@@ -88,7 +88,8 @@ class FeatureAndCacheParity264Test {
         assertEquals(4, StructureDiskCache.getLocatorVersion(StructureType.END_CITY));
         assertEquals(4, StructureDiskCache.getLocatorVersion(StructureType.CAVE));
         assertEquals(3, StructureDiskCache.getLocatorVersion(StructureType.RAVINE));
-        assertEquals(3, StructureDiskCache.getLocatorVersion(StructureType.GOLDEN_APPLE));
+        assertEquals(4, StructureDiskCache.getLocatorVersion(StructureType.GOLDEN_APPLE));
+        assertEquals(3, StructureDiskCache.getLocatorVersion(StructureType.DUNGEON));
         assertEquals(3, StructureDiskCache.getLocatorVersion(StructureType.IRON_VEIN));
         assertEquals(3, StructureDiskCache.getLocatorVersion(StructureType.COPPER_VEIN));
         assertEquals(3, StructureDiskCache.getLocatorVersion(StructureType.OCEAN_RUIN));
