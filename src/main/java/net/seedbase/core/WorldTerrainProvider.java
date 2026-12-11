@@ -144,34 +144,9 @@ public final class WorldTerrainProvider {
             // Sample biomes cleanly (Voronoi 1x1 precision for high-zoom LODs, quart sampling for overview)
             Climate.Sampler climate = rs.createClimateSampler(sctx);
             NoiseBiomeResolver rawResolver = biomeSource.createResolver(climate);
-            int quartY = (dimension == StructureType.Dimension.OVERWORLD) ? 64 : 16;
-
             IdentityHashMap<Biome, BiomeVisual> visualCache = new IdentityHashMap<>(32);
-            BiomeManager voronoiManager = null;
-            if (blockStep <= 2) {
-                int spanBlocks = tilePx * blockStep;
-                int minQX = (tileMinX - 4) >> 2;
-                int minQZ = (tileMinZ - 4) >> 2;
-                int maxQX = (tileMinX + spanBlocks + 4) >> 2;
-                int maxQZ = (tileMinZ + spanBlocks + 4) >> 2;
-                int qW = (maxQX - minQX) + 1;
-                int qH = (maxQZ - minQZ) + 1;
-                @SuppressWarnings("unchecked")
-                Holder<Biome>[] quartGrid = new Holder[qW * qH];
-                for (int qz = 0; qz < qH; qz++) {
-                    if (isCancelled.getAsBoolean()) return false;
-                    int rowBase = qz * qW;
-                    int worldQZ = minQZ + qz;
-                    for (int qx = 0; qx < qW; qx++) {
-                        quartGrid[rowBase + qx] = rawResolver.getNoiseBiome(minQX + qx, quartY, worldQZ);
-                    }
-                }
-                voronoiManager = new BiomeManager((qx, qy, qz) -> {
-                    int lx = Math.clamp(qx - minQX, 0, qW - 1);
-                    int lz = Math.clamp(qz - minQZ, 0, qH - 1);
-                    return quartGrid[lz * qW + lx];
-                }, BiomeManager.obfuscateSeed(seed));
-            }
+            BiomeManager voronoiManager = createTileBiomeManager(rawResolver, seed, dimension, tileMinX, tileMinZ, tilePx, blockStep, isCancelled);
+            if (voronoiManager == null) return false;
 
             float slopeScale = Math.max(1.0f, blockStep * 0.70f);
 
@@ -184,9 +159,7 @@ public final class WorldTerrainProvider {
 
                 for (int px = 0; px < tilePx; px++) {
                     int wx = tileMinX + px * blockStep;
-                    Holder<Biome> holder = (voronoiManager != null)
-                            ? voronoiManager.getBiome(wx, quartY << 2, wz)
-                            : rawResolver.getNoiseBiome(wx >> 2, quartY, wz >> 2);
+                    Holder<Biome> holder = voronoiManager.getBiome(wx, tileBiomeY(dimension), wz);
                     BiomeVisual vis = resolveVisual(holder, visualCache);
 
                     int fIdx = fieldRow + (px + 1);
@@ -218,6 +191,55 @@ public final class WorldTerrainProvider {
         } finally {
             rs.releaseDensityBufferPool(pool);
         }
+    }
+
+    /** Block Y whose stored biome a map pixel shows: above the terrain in the Overworld, Y 64 elsewhere. */
+    static int tileBiomeY(StructureType.Dimension dimension) {
+        return dimension == StructureType.Dimension.OVERWORLD ? 256 : 64;
+    }
+
+    /**
+     * The per-block biome lookup map tiles use: vanilla's seeded fuzzy zoom ({@link BiomeManager#getBiome}),
+     * which is what 26.4 stores for every block and shows in F3. At close zoom the two quart layers the zoom can
+     * pick from are sampled once into a grid; further out each pixel resolves its single chosen quart directly,
+     * so either way a pixel costs one noise biome lookup.
+     */
+    static BiomeManager createTileBiomeManager(
+            NoiseBiomeResolver rawResolver, long seed, StructureType.Dimension dimension,
+            int tileMinX, int tileMinZ, int tilePx, int blockStep, BooleanSupplier isCancelled
+    ) {
+        long zoomSeed = BiomeManager.obfuscateSeed(seed);
+        if (blockStep > 2) {
+            return new BiomeManager(rawResolver::getNoiseBiome, zoomSeed);
+        }
+        int spanBlocks = tilePx * blockStep;
+        int minQX = (tileMinX - 4) >> 2;
+        int minQZ = (tileMinZ - 4) >> 2;
+        int maxQX = (tileMinX + spanBlocks + 4) >> 2;
+        int maxQZ = (tileMinZ + spanBlocks + 4) >> 2;
+        int minQY = (tileBiomeY(dimension) - 2) >> 2;
+        int qW = (maxQX - minQX) + 1;
+        int qH = (maxQZ - minQZ) + 1;
+        @SuppressWarnings("unchecked")
+        Holder<Biome>[] grid = new Holder[2 * qW * qH];
+        for (int layer = 0; layer < 2; layer++) {
+            for (int qz = 0; qz < qH; qz++) {
+                if (isCancelled.getAsBoolean()) return null;
+                int rowBase = (layer * qH + qz) * qW;
+                for (int qx = 0; qx < qW; qx++) {
+                    grid[rowBase + qx] = rawResolver.getNoiseBiome(minQX + qx, minQY + layer, minQZ + qz);
+                }
+            }
+        }
+        return new BiomeManager((qx, qy, qz) -> {
+            int lx = qx - minQX;
+            int lz = qz - minQZ;
+            int ly = qy - minQY;
+            if (lx < 0 || lx >= qW || lz < 0 || lz >= qH || ly < 0 || ly > 1) {
+                return rawResolver.getNoiseBiome(qx, qy, qz);
+            }
+            return grid[(ly * qH + lz) * qW + lx];
+        }, zoomSeed);
     }
 
     private static boolean sampleOverworldField(

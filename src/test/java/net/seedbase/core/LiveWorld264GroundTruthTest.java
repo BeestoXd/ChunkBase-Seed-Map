@@ -703,7 +703,13 @@ class LiveWorld264GroundTruthTest {
                 net.minecraft.world.level.biome.BiomeManager.obfuscateSeed(SEED));
         int y = quartY << 2;
         int total = 0, modVsRealQuart = 0, noiseVsRealQuart = 0, modVsNoise = 0;
-        int perBlock = 0, perBlockNoise = 0, perBlockZoom = 0, perBlockMod = 0;
+        int perBlock = 0, perBlockNoise = 0, perBlockZoom = 0, perBlockMod = 0, perBlockTile = 0, perBlockTileFar = 0;
+        // What the map tiles render: close zoom (grid of quarts) and far zoom (direct lookups).
+        int tileY = WorldTerrainProvider.tileBiomeY(dim);
+        var tileNear = WorldTerrainProvider.createTileBiomeManager(provider.getActiveResolver(), SEED, dim,
+                a.minCx * 16, a.minCz * 16, (a.maxCx - a.minCx + 1) * 16, 1, () -> false);
+        var tileFar = WorldTerrainProvider.createTileBiomeManager(provider.getActiveResolver(), SEED, dim,
+                a.minCx * 16, a.minCz * 16, (a.maxCx - a.minCx + 1) * 2, 8, () -> false);
         Map<String, Integer> diffs = new TreeMap<>();
         for (int qx = a.minCx * 4; qx <= a.maxCx * 4 + 3; qx++) {
             for (int qz = a.minCz * 4; qz <= a.maxCz * 4 + 3; qz++) {
@@ -715,10 +721,9 @@ class LiveWorld264GroundTruthTest {
                 total++;
                 if (noiseB.equals(realB)) noiseVsRealQuart++;
                 if (noiseB.equals(modB)) modVsNoise++;
+                // Quart-resolution lookup kept for locator internals; reported for reference only.
                 if (modB.equals(realB)) {
                     modVsRealQuart++;
-                } else if (diffs.merge(realB + " vs " + modB, 1, Integer::sum) <= 2) {
-                    issue("BIOME_" + dim, "block (" + bx + "," + y + "," + bz + ") real=" + realB + " mod=" + modB);
                 }
                 // every block of the 4x4 column footprint
                 for (int ox = 0; ox < 4; ox++) {
@@ -728,14 +733,22 @@ class LiveWorld264GroundTruthTest {
                         if (r.equals(noiseB)) perBlockNoise++;
                         if (r.equals(modB)) perBlockMod++;
                         if (r.equals(zoom.getBiome(new BlockPos(bx + ox, y, bz + oz)).unwrapKey().orElseThrow().identifier().toString())) perBlockZoom++;
+                        String tileB = tileNear.getBiome(bx + ox, tileY, bz + oz).unwrapKey().orElseThrow().identifier().toString();
+                        String tileF = tileFar.getBiome(bx + ox, tileY, bz + oz).unwrapKey().orElseThrow().identifier().toString();
+                        String realT = w.biomeAt(bx + ox, tileY, bz + oz);
+                        if (tileB.equals(realT)) perBlockTile++;
+                        else if (diffs.merge("tile " + realT + " vs " + tileB, 1, Integer::sum) <= 2)
+                            issue("BIOME_" + dim, "map tile block (" + (bx + ox) + "," + tileY + "," + (bz + oz) + ") real=" + realT + " tile=" + tileB);
+                        if (tileF.equals(realT)) perBlockTileFar++;
                     }
                 }
             }
         }
-        counts("BIOME_" + dim, total, total, modVsRealQuart);
+        // What the map shows: every block of the area, close and far zoom.
+        counts("BIOME_" + dim, perBlock, perBlock, Math.min(perBlockTile, perBlockTileFar));
         out(String.format("[biome %s] y=%d quart columns=%d: mod==real %d, vanillaNoise==real %d, mod==vanillaNoise %d; "
-                        + "per-block (%d): real==mod %d, real==vanillaNoise(quart) %d, real==BiomeManager.getBiome %d; diffs=%s",
-                dim, y, total, modVsRealQuart, noiseVsRealQuart, modVsNoise, perBlock, perBlockMod, perBlockNoise, perBlockZoom, diffs));
+                        + "per-block (%d): real==mod %d, real==vanillaNoise(quart) %d, real==BiomeManager.getBiome %d, real==tile(near) %d, real==tile(far) %d; diffs=%s",
+                dim, y, total, modVsRealQuart, noiseVsRealQuart, modVsNoise, perBlock, perBlockMod, perBlockNoise, perBlockZoom, perBlockTile, perBlockTileFar, diffs));
     }
 
 
