@@ -96,6 +96,25 @@ public final class StructureCalculator {
             List<StructureType> filterTypes,
             BooleanSupplier cancelled
     ) {
+        return findStructuresInRegion(worldSeed, dimension, minChunkX, minChunkZ, maxChunkX, maxChunkZ, filterTypes, cancelled, null);
+    }
+
+    /**
+     * Same as {@link #findStructuresInRegion(long, StructureType.Dimension, int, int, int, int, List, BooleanSupplier)},
+     * but works through the sectors nearest the center of the rectangle first and reports what it has found after
+     * each batch, so a wide map view can show structures before the whole query finishes.
+     */
+    public static List<StructureLocation> findStructuresInRegion(
+            long worldSeed,
+            StructureType.Dimension dimension,
+            int minChunkX,
+            int minChunkZ,
+            int maxChunkX,
+            int maxChunkZ,
+            List<StructureType> filterTypes,
+            BooleanSupplier cancelled,
+            RegionProgress progress
+    ) {
         List<StructureLocation> results = new ArrayList<>();
         if (worldSeed == 0L || dimension == null || filterTypes == null || filterTypes.isEmpty()
                 || minChunkX > maxChunkX || minChunkZ > maxChunkZ || cancelled.getAsBoolean()) {
@@ -154,32 +173,91 @@ public final class StructureCalculator {
             return results;
         }
 
+        int spanX = (int) secSpanX;
         int spanZ = (int) secSpanZ;
-        List<List<StructureLocation>> perSector = java.util.stream.IntStream.range(0, totalSectors)
-                .parallel()
-                .mapToObj(idx -> {
-                    if (cancelled.getAsBoolean()) {
-                        return List.<StructureLocation>of();
-                    }
-                    int sx = minSecX + (idx / spanZ);
-                    int sz = minSecZ + (idx % spanZ);
-                    long neededMask = StructureDiskCache.computeCellRectMask(
-                            minCellX - (sx << 3), maxCellX - (sx << 3),
-                            minCellZ - (sz << 3), maxCellZ - (sz << 3)
-                    );
-                    return diskCache.getOrComputeSector(
-                            worldSeed, dimension, sx, sz, neededMask, cacheableTypes,
-                            StructureCalculator::computeUncachedRange, cancelled
-                    );
-                })
-                .toList();
-        if (cancelled.getAsBoolean()) {
-            return results;
-        }
-        for (int i = 0; i < perSector.size(); i++) {
-            addBoundedRegionLocations(perSector.get(i), minChunkX, minChunkZ, maxChunkX, maxChunkZ, results);
+        int[] order = sectorsNearestCenterFirst(minSecX, minSecZ, maxSecX, maxSecZ);
+        boolean[] done = new boolean[order.length];
+        int batchSize = Math.max(8, Runtime.getRuntime().availableProcessors() * 4);
+        for (int start = 0; start < order.length; start += batchSize) {
+            int end = Math.min(order.length, start + batchSize);
+            List<List<StructureLocation>> perSector = java.util.Arrays.stream(order, start, end)
+                    .parallel()
+                    .mapToObj(packed -> {
+                        if (cancelled.getAsBoolean()) {
+                            return List.<StructureLocation>of();
+                        }
+                        int sx = minSecX + (packed >>> 16);
+                        int sz = minSecZ + (packed & 0xFFFF);
+                        long neededMask = StructureDiskCache.computeCellRectMask(
+                                minCellX - (sx << 3), maxCellX - (sx << 3),
+                                minCellZ - (sz << 3), maxCellZ - (sz << 3)
+                        );
+                        return diskCache.getOrComputeSector(
+                                worldSeed, dimension, sx, sz, neededMask, cacheableTypes,
+                                StructureCalculator::computeUncachedRange, cancelled
+                        );
+                    })
+                    .toList();
+            if (cancelled.getAsBoolean()) {
+                return results;
+            }
+            for (int i = 0; i < perSector.size(); i++) {
+                addBoundedRegionLocations(perSector.get(i), minChunkX, minChunkZ, maxChunkX, maxChunkZ, results);
+            }
+            for (int i = start; i < end; i++) {
+                done[(order[i] >>> 16) * spanZ + (order[i] & 0xFFFF)] = true;
+            }
+            if (progress != null && end < order.length) {
+                progress.accept(results, (chunkX, chunkZ) -> {
+                    int dx = StructureDiskCache.chunkToSectorCoord(chunkX) - minSecX;
+                    int dz = StructureDiskCache.chunkToSectorCoord(chunkZ) - minSecZ;
+                    return dx >= 0 && dz >= 0 && dx < spanX && dz < spanZ && done[dx * spanZ + dz];
+                });
+            }
         }
         return results;
+    }
+
+    /**
+     * Receives the structures found so far while a wide query is still running. The list is the query's own
+     * working list: copy it before handing it to another thread. {@code done} tells which chunks the list
+     * already covers completely.
+     */
+    @FunctionalInterface
+    public interface RegionProgress {
+        void accept(List<StructureLocation> foundSoFar, ChunkCoverage done);
+    }
+
+    @FunctionalInterface
+    public interface ChunkCoverage {
+        boolean covers(int chunkX, int chunkZ);
+    }
+
+    /**
+     * Orders the sectors of a rectangle by distance from its center so a wide map view fills in from the
+     * middle outwards. Each entry packs the sector offset from {@code (minSecX, minSecZ)} as {@code dx << 16 | dz}.
+     */
+    static int[] sectorsNearestCenterFirst(int minSecX, int minSecZ, int maxSecX, int maxSecZ) {
+        int spanX = maxSecX - minSecX + 1;
+        int spanZ = maxSecZ - minSecZ + 1;
+        long[] keyed = new long[spanX * spanZ];
+        double midX = (spanX - 1) * 0.5;
+        double midZ = (spanZ - 1) * 0.5;
+        int n = 0;
+        for (int dx = 0; dx < spanX; dx++) {
+            for (int dz = 0; dz < spanZ; dz++) {
+                double ox = dx - midX;
+                double oz = dz - midZ;
+                long dist = Math.round((ox * ox + oz * oz) * 4.0);
+                keyed[n++] = (dist << 32) | ((long) dx << 16) | dz;
+            }
+        }
+        java.util.Arrays.sort(keyed);
+        int[] order = new int[n];
+        for (int i = 0; i < n; i++) {
+            order[i] = (int) (keyed[i] & 0xFFFFFFFFL);
+        }
+        return order;
     }
 
     private static void addBoundedRegionLocations(

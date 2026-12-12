@@ -116,7 +116,7 @@ When introducing a new toggleable feature:
 1. Add the enum constant in `StructureType.java` with its display name, category, dimension, spacing/separation/salt (if grid-based), default `Y`, color, ID, and icon filename, plus any ID aliases in `StructureType.fromId`.
 2. Place a crisp PNG icon under `src/main/resources/assets/seedbase/textures/icons/`.
 3. Implement the locator in `net.seedbase.core` and wire it into `StructureCalculator` (both viewport batch calculation and `findNearest` for `/seedbase locate`).
-4. Set an appropriate zoom chunk-area cap in `SeedMapScreen.maxAllowedChunks(StructureType)` (`MICRO_FEATURE_MAX_CHUNKS`, `DENSE_FEATURE_MAX_CHUNKS`, `REGIONAL_FEATURE_MAX_CHUNKS`, or `Long.MAX_VALUE` for rare landmarks) so wide zoom levels stay smooth.
+4. Set an appropriate zoom chunk-area cap in `SeedMapScreen.maxAllowedChunks(StructureType)` (`MICRO_FEATURE_MAX_CHUNKS`, `DENSE_FEATURE_MAX_CHUNKS`, `REGIONAL_FEATURE_MAX_CHUNKS`, `WIDE_FEATURE_MAX_CHUNKS`, or `Long.MAX_VALUE` for rare landmarks) so wide zoom levels stay smooth. Grid structures that cost well under a second per million chunks belong in the wide tier; measure a cold `StructureCalculator.findStructuresInRegion` run before picking one.
 5. Add the feature button to the appropriate drawer group in `SeedMapScreen` and verify disk caching in `StructureDiskCache`.
 
 ### 5. UI, HUD, and Accessibility
