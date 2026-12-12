@@ -206,7 +206,7 @@ public class WaypointHudRenderer implements HudElement {
     private void renderWaypointMarker(
             GuiGraphicsExtractor context, Font font, WaypointManager.Waypoint wp, int screenX, int screenY, double distBlocks, boolean onScreen, double clampAngle
     ) {
-        String name = wp.name() != null ? wp.name().toLowerCase() : "waypoint";
+        String name = wp.name() != null ? wp.name().toLowerCase(java.util.Locale.ROOT) : "waypoint";
         String distStr = distBlocks < 1000.0
                 ? String.format("%.1fm", distBlocks).replace('.', ',')
                 : String.format("%.1fkm", distBlocks / 1000.0).replace('.', ',');
@@ -228,9 +228,9 @@ public class WaypointHudRenderer implements HudElement {
 
         StructureType renderType = wp.type();
         if (renderType == null && wp.name() != null) {
-            String lower = wp.name().toLowerCase();
+            String lower = wp.name().toLowerCase(java.util.Locale.ROOT);
             for (StructureType st : StructureType.values()) {
-                if (lower.contains(st.getId().toLowerCase()) || lower.contains(st.getDisplayName().toLowerCase())) {
+                if (lower.contains(st.getId().toLowerCase(java.util.Locale.ROOT)) || lower.contains(st.getDisplayName().toLowerCase(java.util.Locale.ROOT))) {
                     renderType = st;
                     break;
                 }
@@ -242,7 +242,7 @@ public class WaypointHudRenderer implements HudElement {
 
         Identifier icon = renderType.getIconTexture();
         if (renderType == StructureType.DUNGEON && name != null) {
-            String lower = name.toLowerCase();
+            String lower = name.toLowerCase(java.util.Locale.ROOT);
             if (lower.contains("skeleton")) {
                 icon = Identifier.fromNamespaceAndPath("seedbase", "textures/icons/dungeon-skeleton-icon.png");
             } else if (lower.contains("spider")) {
