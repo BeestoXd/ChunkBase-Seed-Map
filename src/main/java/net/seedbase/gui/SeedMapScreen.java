@@ -141,6 +141,8 @@ public class SeedMapScreen extends Screen {
      */
     private volatile List<StructureLocation> biomePins = Collections.emptyList();
     private volatile StructureType.Dimension biomePinsDimension = null;
+    /** The block {@link #biomePins} were searched from. */
+    private volatile net.minecraft.core.BlockPos biomePinsOrigin = null;
     /** Search the pins on screen came from, or the one running. */
     private volatile String biomePinsKey = null;
     /** Search the current view needs; a running search that no longer matches stops early. */
@@ -478,15 +480,31 @@ public class SeedMapScreen extends Screen {
     /**
      * Where {@code /locate biome} would start from: the player's block when the map shows the player's
      * dimension, otherwise the player's X and Z at Y 64 in the dimension shown (0 64 0 without a player).
-     * It stays put while the map pans, so the pins don't shift.
+     * It stays put while the map pans, so the pins don't shift. While a biome pin is tracked in the dimension
+     * shown, the search runs from where that pin was found instead, so the tracked pin and the patches around
+     * it stay where they were however far the player has walked since.
      */
     private net.minecraft.core.BlockPos biomeLocateOrigin() {
         Minecraft client = Minecraft.getInstance();
+        net.minecraft.core.BlockPos fromPlayer;
         if (client.player == null) {
-            return new net.minecraft.core.BlockPos(0, 64, 0);
+            fromPlayer = new net.minecraft.core.BlockPos(0, 64, 0);
+        } else {
+            net.minecraft.core.BlockPos feet = net.minecraft.core.BlockPos.containing(client.player.position());
+            fromPlayer = playerDimension(client) == currentDimension ? feet : new net.minecraft.core.BlockPos(feet.getX(), 64, feet.getZ());
         }
-        net.minecraft.core.BlockPos feet = net.minecraft.core.BlockPos.containing(client.player.position());
-        return playerDimension(client) == currentDimension ? feet : new net.minecraft.core.BlockPos(feet.getX(), 64, feet.getZ());
+        return biomeSearchOrigin(net.seedbase.waypoint.WaypointManager.getInstance().getActiveWaypoint(), currentDimension, fromPlayer);
+    }
+
+    /** The tracked biome pin's search origin when one is tracked in {@code shown}, otherwise {@code fromPlayer}. */
+    public static net.minecraft.core.BlockPos biomeSearchOrigin(net.seedbase.waypoint.WaypointManager.Waypoint tracked,
+                                                                 StructureType.Dimension shown,
+                                                                 net.minecraft.core.BlockPos fromPlayer) {
+        if (tracked != null && tracked.type() == StructureType.BIOME && tracked.dimension() == shown
+                && tracked.biomeSearchOrigin() != null) {
+            return tracked.biomeSearchOrigin();
+        }
+        return fromPlayer;
     }
 
     private static StructureType.Dimension playerDimension(Minecraft client) {
@@ -548,6 +566,7 @@ public class SeedMapScreen extends Screen {
                     }
                     biomePins = List.copyOf(pins);
                     biomePinsDimension = dimension;
+                    biomePinsOrigin = origin;
                     done = true;
                 }
             } catch (Throwable ignored) {
@@ -692,7 +711,7 @@ public class SeedMapScreen extends Screen {
             source = both;
         }
         if (source.isEmpty()) {
-            return Collections.emptyList();
+            return withTrackedFallback(Collections.emptyList());
         }
         int halfW = width / 2;
         int halfH = height / 2;
@@ -736,7 +755,7 @@ public class SeedMapScreen extends Screen {
             }
         }
         if (count == 0) {
-            return Collections.emptyList();
+            return withTrackedFallback(Collections.emptyList());
         }
 
         int[] anchorOf = MarkerClusterer.cluster(xs, ys, count, MARKER_MERGE_PX);
@@ -763,7 +782,31 @@ public class SeedMapScreen extends Screen {
             for (MapMarker m : markers) if (m.selected()) ordered.add(m);
             markers = ordered;
         }
-        return markers;
+        return withTrackedFallback(markers);
+    }
+
+    /**
+     * Adds the tracked waypoint as its own marker when it is in the dimension shown, on screen, and no marker
+     * already carries it, for example while its biome pins are still being located or its toggle is off.
+     */
+    private List<MapMarker> withTrackedFallback(List<MapMarker> markers) {
+        net.seedbase.waypoint.WaypointManager.Waypoint wp = net.seedbase.waypoint.WaypointManager.getInstance().getActiveWaypoint();
+        if (wp == null || wp.dimension() != currentDimension) return markers;
+        for (MapMarker m : markers) if (m.tracked()) return markers;
+        int screenX = (int) Math.round(width / 2 + (wp.x() - centerX) * zoom);
+        int screenY = (int) Math.round(height / 2 + (wp.z() - centerZ) * zoom);
+        if (screenX < -10 || screenX > width + 10 || screenY < -10 || screenY > height + 10) return markers;
+        net.minecraft.resources.Identifier icon = wp.type() == StructureType.BIOME
+                ? BiomeLocator.byDisplayName(wp.name()).map(BiomeLocator.BiomeEntry::icon).orElse(null)
+                : null;
+        String name = wp.name() != null && !wp.name().equals(wp.type().getDisplayName()) ? wp.name() : null;
+        StructureLocation loc = new StructureLocation(wp.type(), wp.x(), wp.y(), wp.z(), wp.x() >> 4, wp.z() >> 4, name, icon);
+        boolean selected = selectedStructure != null
+                && selectedStructure.blockX() == wp.x() && selectedStructure.blockZ() == wp.z();
+        List<MapMarker> out = new ArrayList<>(markers.size() + 1);
+        out.addAll(markers);
+        out.add(new MapMarker(loc, screenX, screenY, 1, false, selected, true));
+        return out;
     }
 
     /** The marker under the mouse, preferring the one drawn on top. */
@@ -1692,7 +1735,8 @@ public class SeedMapScreen extends Screen {
                                     selectedStructure.blockX(),
                                     selectedTargetY,
                                     selectedStructure.blockZ(),
-                                    currentDimension
+                                    currentDimension,
+                                    isBiomePin(selectedStructure) && biomePinsDimension == currentDimension ? biomePinsOrigin : null
                             );
                             showNotification("Waypoint set: " + selectedStructure.displayName());
                         }
