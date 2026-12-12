@@ -48,7 +48,6 @@ class FeatureAndCacheParity264Test {
             StructureType.COPPER_VEIN,
             StructureType.CAVE,
             StructureType.RAVINE,
-            StructureType.ICE_CREVASSE,
             StructureType.AMETHYST_GEODE,
             StructureType.FOSSIL,
             StructureType.DESERT_WELL,
@@ -64,12 +63,12 @@ class FeatureAndCacheParity264Test {
     }
 
     @Test
-    void testSuiteCoversAll37StructureTypeEntries() {
+    void testSuiteCoversAll36StructureTypeEntries() {
         EnumSet<StructureType> allTested = EnumSet.noneOf(StructureType.class);
         allTested.addAll(StructureSetParity264Test.VERIFIED_STRUCTURE_SET_TYPES);
         allTested.addAll(VERIFIED_FEATURE_TYPES);
 
-        assertEquals(37, StructureType.values().length);
+        assertEquals(36, StructureType.values().length);
         assertEquals(EnumSet.allOf(StructureType.class), allTested);
 
         for (StructureType type : StructureType.values()) {
@@ -89,7 +88,6 @@ class FeatureAndCacheParity264Test {
         assertEquals(3, StructureDiskCache.getLocatorVersion(StructureType.RAVINE));
         assertEquals(5, StructureDiskCache.getLocatorVersion(StructureType.GOLDEN_APPLE));
         assertEquals(4, StructureDiskCache.getLocatorVersion(StructureType.DUNGEON));
-        assertEquals(3, StructureDiskCache.getLocatorVersion(StructureType.ICE_CREVASSE));
         assertEquals(3, StructureDiskCache.getLocatorVersion(StructureType.AMETHYST_GEODE));
         assertEquals(3, StructureDiskCache.getLocatorVersion(StructureType.IRON_VEIN));
         assertEquals(3, StructureDiskCache.getLocatorVersion(StructureType.COPPER_VEIN));

@@ -1,6 +1,7 @@
 package net.seedbase.core;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.Holder;
 import net.minecraft.world.level.biome.Biome;
 import org.junit.jupiter.api.BeforeAll;
@@ -13,7 +14,10 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
@@ -57,10 +61,11 @@ class BiomeLocate264Test {
         assertTrue(BiomeLocator.byId("the_void").isEmpty());
     }
 
-    @Test
-    void pinsLandOnTheBlockLocateBiomePrints() throws IOException {
-        List<String> mismatches = new ArrayList<>();
-        int checked = 0;
+    /** One line of locate-biome-vanilla-264.txt; {@code result} is null when vanilla found nothing. */
+    private record VanillaCase(String line, BlockPos origin, BiomeLocator.BiomeEntry biome, BlockPos result) {}
+
+    private static List<VanillaCase> vanillaCases() throws IOException {
+        List<VanillaCase> cases = new ArrayList<>();
         try (InputStream in = BiomeLocate264Test.class.getResourceAsStream("/locate-biome-vanilla-264.txt")) {
             assertNotNull(in);
             BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
@@ -76,16 +81,100 @@ class BiomeLocate264Test {
                 BlockPos origin = new BlockPos(Integer.parseInt(f[1]), Integer.parseInt(f[2]), Integer.parseInt(f[3]));
                 BiomeLocator.BiomeEntry biome = BiomeLocator.byId(f[4]).orElseThrow();
                 assertEquals(dim, biome.dimension(), f[4]);
-                Optional<BlockPos> found = BiomeLocator.locate(SEED, biome, origin);
-                String expected = f[5].equals("NONE") ? "NONE" : f[5] + " " + f[6] + " " + f[7];
-                String actual = found.map(p -> p.getX() + " " + p.getY() + " " + p.getZ()).orElse("NONE");
-                if (!expected.equals(actual)) {
-                    mismatches.add(line + " -> mod " + actual);
+                BlockPos result = f[5].equals("NONE") ? null
+                        : new BlockPos(Integer.parseInt(f[5]), Integer.parseInt(f[6]), Integer.parseInt(f[7]));
+                cases.add(new VanillaCase(line, origin, biome, result));
+            }
+        }
+        return cases;
+    }
+
+    @Test
+    void locateMatchesLocateBiome() throws IOException {
+        List<String> mismatches = new ArrayList<>();
+        List<VanillaCase> cases = vanillaCases();
+        for (VanillaCase c : cases) {
+            Optional<BlockPos> found = BiomeLocator.locate(SEED, c.biome(), c.origin());
+            if (!Objects.equals(c.result(), found.orElse(null))) {
+                mismatches.add(c.line() + " -> mod " + found.map(BlockPos::toShortString).orElse("NONE"));
+            }
+        }
+        assertEquals(305, cases.size());
+        assertTrue(mismatches.isEmpty(), mismatches.size() + " of " + cases.size() + " differ from /locate biome:\n" + String.join("\n", mismatches));
+    }
+
+    @Test
+    void spiralOrderFollowsTheLocateSpiral() {
+        long previous = -1;
+        for (BlockPos p : BlockPos.spiralAround(BlockPos.ZERO, 24, Direction.EAST, Direction.SOUTH)) {
+            if (Math.max(Math.abs(p.getX()), Math.abs(p.getZ())) > 24) break;
+            long order = BiomeLocator.spiralOrder(p.getX(), p.getZ());
+            assertTrue(order > previous, "spiral order goes back at " + p.toShortString());
+            previous = order;
+        }
+    }
+
+    /**
+     * The map pins every patch of a biome. Around each vanilla origin, the pin the /locate spiral reaches
+     * first must be the exact block the vanilla server printed.
+     */
+    @Test
+    void nearestPinIsWhatLocateBiomePrints() throws IOException {
+        int box = 2560;
+        Map<String, List<VanillaCase>> byOrigin = new LinkedHashMap<>();
+        for (VanillaCase c : vanillaCases()) {
+            byOrigin.computeIfAbsent(c.biome().dimension() + " " + c.origin().toShortString(), k -> new ArrayList<>()).add(c);
+        }
+        List<String> mismatches = new ArrayList<>();
+        int checked = 0;
+        for (List<VanillaCase> group : byOrigin.values()) {
+            BlockPos o = group.get(0).origin();
+            List<BiomeLocator.BiomeEntry> biomes = group.stream().map(VanillaCase::biome).toList();
+            List<BiomeLocator.BiomePin> pins = BiomeLocator.locateAll(SEED, biomes, o,
+                    o.getX() - box, o.getZ() - box, o.getX() + box, o.getZ() + box, () -> false);
+            for (VanillaCase c : group) {
+                // Results further out than the box can be pinned on a patch whose nearer column lies outside it.
+                if (c.result() == null || Math.max(Math.abs(c.result().getX() - o.getX()), Math.abs(c.result().getZ() - o.getZ())) > box - 512) {
+                    continue;
+                }
+                BlockPos nearest = null;
+                long best = Long.MAX_VALUE;
+                for (BiomeLocator.BiomePin pin : pins) {
+                    if (!pin.biome().equals(c.biome())) continue;
+                    long order = BiomeLocator.spiralOrder((pin.pos().getX() - o.getX()) / 32, (pin.pos().getZ() - o.getZ()) / 32);
+                    if (order < best) {
+                        best = order;
+                        nearest = pin.pos();
+                    }
+                }
+                if (!c.result().equals(nearest)) {
+                    mismatches.add(c.line() + " -> nearest pin " + (nearest == null ? "NONE" : nearest.toShortString()));
                 }
                 checked++;
             }
         }
-        assertEquals(305, checked);
-        assertTrue(mismatches.isEmpty(), mismatches.size() + " of " + checked + " differ from /locate biome:\n" + String.join("\n", mismatches));
+        assertTrue(checked >= 150, "only " + checked + " cases fell inside the box");
+        assertTrue(mismatches.isEmpty(), mismatches.size() + " of " + checked + " differ:\n" + String.join("\n", mismatches));
+    }
+
+    /** Standing on any pin's X and Z at the origin's Y, /locate biome prints that pin, 0 blocks away. */
+    @Test
+    void everyPinIsALocateBiomeResult() {
+        BlockPos origin = new BlockPos(-2354, 70, 1921);
+        List<BiomeLocator.BiomeEntry> biomes = BiomeLocator.biomes(StructureType.Dimension.OVERWORLD);
+        List<BiomeLocator.BiomePin> pins = BiomeLocator.locateAll(SEED, biomes, origin,
+                origin.getX() - 3000, origin.getZ() - 3000, origin.getX() + 3000, origin.getZ() + 3000, () -> false);
+        Map<BiomeLocator.BiomeEntry, Integer> perBiome = new LinkedHashMap<>();
+        for (BiomeLocator.BiomePin pin : pins) {
+            BlockPos p = pin.pos();
+            assertEquals(0, Math.floorMod(p.getX() - origin.getX(), 32), "pin off the /locate column grid: " + p.toShortString());
+            assertEquals(0, Math.floorMod(p.getZ() - origin.getZ(), 32), "pin off the /locate column grid: " + p.toShortString());
+            BlockPos standing = new BlockPos(p.getX(), origin.getY(), p.getZ());
+            assertEquals(Optional.of(p), BiomeLocator.locate(SEED, pin.biome(), standing),
+                    pin.biome().id() + " pin " + p.toShortString());
+            perBiome.merge(pin.biome(), 1, Integer::sum);
+        }
+        assertTrue(perBiome.values().stream().anyMatch(n -> n > 1), "some biome should have more than one patch here");
+        assertTrue(perBiome.getOrDefault(BiomeLocator.byId("plains").orElseThrow(), 0) > 1, "plains: " + perBiome);
     }
 }
