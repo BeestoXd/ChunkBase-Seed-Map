@@ -155,8 +155,39 @@ public class SeedMapScreen extends Screen {
 
     private static final int DRAWER_WIDTH = 340;
 
+    /** Seed of a Create World preview (#60); 0 for the map of the world the player is in. */
+    private final long previewSeed;
+    /** Screen a preview returns to. */
+    private final Screen previewParent;
+    private net.minecraft.core.BlockPos previewSpawn = null;
+    private static final net.minecraft.resources.Identifier SPAWN_ICON =
+            net.minecraft.resources.Identifier.fromNamespaceAndPath("seedbase", "textures/icons/spawn-icon.png");
+
     public SeedMapScreen() {
+        this(null, 0L);
+    }
+
+    private SeedMapScreen(Screen previewParent, long previewSeed) {
         super(Component.translatable("seedbase.title"));
+        this.previewParent = previewParent;
+        this.previewSeed = previewSeed;
+    }
+
+    /**
+     * The map for a world that does not exist yet: shows {@code seed} without touching the active seed, the
+     * saved per-world seeds or the completed markers, and returns to {@code parent} when closed.
+     */
+    public static SeedMapScreen preview(Screen parent, long seed) {
+        return new SeedMapScreen(parent, seed);
+    }
+
+    public boolean isPreview() {
+        return previewSeed != 0L;
+    }
+
+    /** The seed the map shows. */
+    private long seed() {
+        return isPreview() ? previewSeed : SeedManager.getInstance().getActiveSeed();
     }
 
     @Override
@@ -175,6 +206,12 @@ public class SeedMapScreen extends Screen {
                     default -> StructureType.Dimension.OVERWORLD;
                 };
             }
+            if (isPreview()) {
+                previewSpawn = net.seedbase.core.SeedFinder.approximateSpawn(previewSeed);
+                this.centerX = previewSpawn.getX();
+                this.centerZ = previewSpawn.getZ();
+                this.currentDimension = StructureType.Dimension.OVERWORLD;
+            }
             enabledStructures.clear();
             enabledStructures.addAll(net.seedbase.config.SeedConfigManager.getEnabledStructures());
             enabledBiomes.clear();
@@ -186,7 +223,7 @@ public class SeedMapScreen extends Screen {
 
         if (skipNextContextSync) {
             skipNextContextSync = false;
-        } else {
+        } else if (!isPreview()) {
             SeedManager.getInstance().updateWorldContext(client);
         }
 
@@ -211,7 +248,7 @@ public class SeedMapScreen extends Screen {
         scannedSeedsButton = Button.builder(Component.literal("Scanned Seeds"), btn -> {
             Minecraft.getInstance().setScreenAndShow(new ScannedSeedsScreen(this));
         }).bounds(width - 108, 44, 98, btnHeight).build();
-        boolean showScannedSeeds = !(filterDrawerOpen && width < DRAWER_WIDTH + 116);
+        boolean showScannedSeeds = !isPreview() && !(filterDrawerOpen && width < DRAWER_WIDTH + 116);
         scannedSeedsButton.setVisible(showScannedSeeds);
         scannedSeedsButton.active = showScannedSeeds;
         addRenderableWidget(scannedSeedsButton);
@@ -228,9 +265,14 @@ public class SeedMapScreen extends Screen {
             switchDimension(StructureType.Dimension.END);
         }).bounds(250, topY, 45, btnHeight).build());
 
-        addRenderableWidget(Button.builder(Component.literal("Center Player"), btn -> {
+        addRenderableWidget(Button.builder(Component.literal(isPreview() ? "Center Spawn" : "Center Player"), btn -> {
             centerOnPlayer();
         }).bounds(300, topY, 85, btnHeight).build());
+
+        if (isPreview()) {
+            // A preview has no world to read or save a seed for: the seed is the one being created.
+            return;
+        }
 
         boolean isSingleplayer = (client.getSingleplayerServer() != null);
         boolean hasActiveSeed = SeedManager.getInstance().hasActiveSeed();
@@ -321,6 +363,14 @@ public class SeedMapScreen extends Screen {
 
     @Override
     public void onClose() {
+        if (isPreview()) {
+            if (previewParent instanceof net.minecraft.client.gui.screens.worldselection.CreateWorldScreen create) {
+                SeedPreviewTab.returnTo(create);
+            } else {
+                Minecraft.getInstance().setScreenAndShow(previewParent);
+            }
+            return;
+        }
         super.onClose();
     }
 
@@ -337,7 +387,7 @@ public class SeedMapScreen extends Screen {
         this.currentDimension = targetDimension;
         this.selectedStructure = null;
         this.lastComputedSeed = Long.MIN_VALUE;
-        long seed = SeedManager.getInstance().getActiveSeed();
+        long seed = seed();
         ViewportSnapshot snap = getSessionViewport(seed, targetDimension);
         this.cachedStructures = snap != null ? snap.structures() : Collections.emptyList();
     }
@@ -400,7 +450,7 @@ public class SeedMapScreen extends Screen {
         int mouseY = context.mouseY();
         context.fill(0, 0, width, height, 0xFF14171C);
 
-        long seed = SeedManager.getInstance().getActiveSeed();
+        long seed = seed();
 
         renderBiomes(context, seed);
 
@@ -411,6 +461,7 @@ public class SeedMapScreen extends Screen {
         updateBiomePins(seed);
         renderStructures(context, mouseX, mouseY, seed);
         renderPlayerMarker(context, mouseX, mouseY);
+        renderSpawnMarker(context, mouseX, mouseY);
 
         renderOverlays(context, mouseX, mouseY);
 
@@ -420,7 +471,7 @@ public class SeedMapScreen extends Screen {
             untrackButton.active = showUntrack;
         }
         if (scannedSeedsButton != null) {
-            boolean showScanned = !(filterDrawerOpen && width < DRAWER_WIDTH + 116);
+            boolean showScanned = !isPreview() && !(filterDrawerOpen && width < DRAWER_WIDTH + 116);
             scannedSeedsButton.setVisible(showScanned);
             scannedSeedsButton.active = showScanned;
         }
@@ -889,6 +940,24 @@ public class SeedMapScreen extends Screen {
         }
     }
 
+    /** The world spawn of a preview, where a new player will appear. */
+    private void renderSpawnMarker(GuiGraphicsExtractor context, int mouseX, int mouseY) {
+        if (!isPreview() || previewSpawn == null || currentDimension != StructureType.Dimension.OVERWORLD) return;
+        int sx = (int) Math.round(width / 2.0 + (previewSpawn.getX() - centerX) * zoom);
+        int sy = (int) Math.round(height / 2.0 + (previewSpawn.getZ() - centerZ) * zoom);
+        if (sx < -20 || sx > width + 20 || sy < -20 || sy > height + 20) return;
+        int size = 18;
+        context.fill(sx - size / 2 - 2, sy - size / 2 - 2, sx + size / 2 + 2, sy + size / 2 + 2, 0xCC000000);
+        StructureIconRenderer.renderIcon(context, SPAWN_ICON, sx - size / 2, sy - size / 2, size, size, false);
+        if ((!filterDrawerOpen || mouseX > DRAWER_WIDTH) && Math.abs(mouseX - sx) <= 10 && Math.abs(mouseY - sy) <= 10) {
+            context.setComponentTooltipForNextFrame(font, List.of(
+                    Component.literal("§a§lWorld Spawn"),
+                    Component.literal(String.format("§fX: §e%d§f, Z: §e%d", previewSpawn.getX(), previewSpawn.getZ())),
+                    Component.literal("§7New players appear in this chunk")
+            ), mouseX, mouseY);
+        }
+    }
+
     private static String getDirectionName(float yaw) {
         float normalized = (yaw % 360 + 360) % 360;
         if (normalized >= 315 || normalized < 45) return "South (+Z)";
@@ -905,10 +974,12 @@ public class SeedMapScreen extends Screen {
         context.fill(0, bottomY, width, height, 0xDD181B20);
         context.fill(0, bottomY - 1, width, bottomY, 0x40FFFFFF);
 
-        long seed = SeedManager.getInstance().getActiveSeed();
+        long seed = seed();
         Minecraft client = Minecraft.getInstance();
         boolean isSp = (client.getSingleplayerServer() != null);
-        String seedDisplay = (seed == 0L)
+        String seedDisplay = isPreview()
+                ? ""
+                : (seed == 0L)
                 ? (isSp ? "Seed: None (Click 'Get seed' or 'Set Seed')" : "Seed: None (Click 'Set Seed' to enter)")
                 : "Seed: " + seed;
         int seedColor = (seed == 0L ? 0xFFAAAAAA : 0xFFE0E0E0);
@@ -934,7 +1005,12 @@ public class SeedMapScreen extends Screen {
                 : String.format("Cursor: X: %d, Z: %d  |  Zoom: %s%s", cursorWorldX, cursorWorldZ, zoomText, slimeSuffix);
         context.text(font, Component.literal(coordText), 12, bottomY + 8, 0xFFFFFFFF, true);
 
-        if (client.player != null) {
+        if (isPreview()) {
+            // No player in a preview: the bottom bar's right side shows which seed this is instead.
+            String previewText = "Preview seed: " + seed;
+            int pTextWidth = font.width(previewText);
+            context.text(font, Component.literal(previewText), width - pTextWidth - 12, bottomY + 8, 0xFF64B5F6, true);
+        } else if (client.player != null) {
             String playerText = String.format("Player: X: %d, Y: %d, Z: %d",
                     client.player.getBlockX(), client.player.getBlockY(), client.player.getBlockZ());
             int pTextWidth = font.width(playerText);
@@ -1662,7 +1738,7 @@ public class SeedMapScreen extends Screen {
             if (mouseX >= 257 && mouseX <= 328 && mouseY >= drawerTop + 5 && mouseY <= drawerTop + 22) {
                 boolean show = CompletedManager.getInstance().toggleShowCompleted();
                 if (!show && selectedStructure != null) {
-                    long seed = SeedManager.getInstance().getActiveSeed();
+                    long seed = seed();
                     if (CompletedManager.getInstance().isCompleted(seed, currentDimension, selectedStructure.blockX(), selectedStructure.blockZ())) {
                         selectedStructure = null;
                     }
@@ -1736,6 +1812,12 @@ public class SeedMapScreen extends Screen {
                             net.seedbase.waypoint.WaypointManager.getInstance().clearWaypoint();
                             showNotification("Waypoint cleared");
                         } else {
+                            if (isPreview()) {
+                                // Tie the waypoint to this seed: it carries into the world if it is created with
+                                // this seed, and is dropped on joining any other world.
+                                net.seedbase.waypoint.WaypointManager.getInstance().onSeedActive(0L, null);
+                                net.seedbase.waypoint.WaypointManager.getInstance().onSeedActive(previewSeed, null);
+                            }
                             net.seedbase.waypoint.WaypointManager.getInstance().setWaypoint(
                                     selectedStructure.type(),
                                     selectedStructure.displayName(),
@@ -1758,7 +1840,12 @@ public class SeedMapScreen extends Screen {
                     }
 
                     if (isInside(mouseX, mouseY, l.cbRowX, l.cbRowY, l.cbRowW, l.cbRowH)) {
-                        long seed = SeedManager.getInstance().getActiveSeed();
+                        if (isPreview()) {
+                            // Completed markers belong to the world being played; changing seed here would wipe them.
+                            showNotification("Completed markers are only kept in a world");
+                            return true;
+                        }
+                        long seed = seed();
                         boolean nowComp = CompletedManager.getInstance().toggleCompleted(seed, currentDimension, selectedStructure.blockX(), selectedStructure.blockZ());
                         showNotification(nowComp ? "Marked as Completed" : "Marked as Uncompleted");
                         return true;
@@ -2065,6 +2152,18 @@ public class SeedMapScreen extends Screen {
     }
 
     private void centerOnPlayer() {
+        if (isPreview()) {
+            if (previewSpawn != null) {
+                this.centerX = previewSpawn.getX();
+                this.centerZ = previewSpawn.getZ();
+            }
+            this.selectedStructure = null;
+            if (this.currentDimension != StructureType.Dimension.OVERWORLD) {
+                switchDimension(StructureType.Dimension.OVERWORLD);
+            }
+            showNotification("Centered on world spawn");
+            return;
+        }
         Minecraft client = Minecraft.getInstance();
         if (client.player != null) {
             this.centerX = client.player.getX();
