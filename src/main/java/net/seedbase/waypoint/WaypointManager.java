@@ -1,5 +1,6 @@
 package net.seedbase.waypoint;
 
+import net.minecraft.core.BlockPos;
 import net.seedbase.core.StructureType;
 
 public final class WaypointManager {
@@ -12,7 +13,9 @@ public final class WaypointManager {
             int y,
             int z,
             StructureType.Dimension dimension,
-            long createdTime
+            long createdTime,
+            /** For a biome pin: the block its /locate biome search ran from, so the map can pin the same patches again. */
+            BlockPos biomeSearchOrigin
     ) {}
 
     private Waypoint activeWaypoint = null;
@@ -31,7 +34,13 @@ public final class WaypointManager {
     }
 
     public synchronized void setWaypoint(StructureType type, String name, int x, int y, int z, StructureType.Dimension dimension) {
-        this.activeWaypoint = new Waypoint(type, name, x, y, z, dimension, System.currentTimeMillis());
+        setWaypoint(type, name, x, y, z, dimension, null);
+    }
+
+    public synchronized void setWaypoint(StructureType type, String name, int x, int y, int z, StructureType.Dimension dimension,
+                                         BlockPos biomeSearchOrigin) {
+        this.activeWaypoint = new Waypoint(type, name, x, y, z, dimension, System.currentTimeMillis(),
+                biomeSearchOrigin == null ? null : biomeSearchOrigin.immutable());
         trySyncXaero(name, x, y, z);
     }
 
