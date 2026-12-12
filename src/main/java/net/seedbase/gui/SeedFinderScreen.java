@@ -188,16 +188,18 @@ public final class SeedFinderScreen extends Screen {
             List<SeedFinderPickScreen.Option> options = new ArrayList<>();
             for (StructureType t : SeedFinder.searchableStructures()) {
                 List<SeedFinder.Variant> variants = SeedFinder.variantsOf(t);
+                // Slow features take seconds per seed (see SeedFinder#isSlow); say so where they are picked.
+                String slow = SeedFinder.isSlow(t) ? " §7(slow)" : "";
                 if (variants.isEmpty()) {
-                    options.add(SeedFinderPickScreen.Option.leaf(t.getDisplayName(), t.getIconTexture(), new StructurePick(t, null)));
+                    options.add(SeedFinderPickScreen.Option.leaf(t.getDisplayName() + slow, t.getIconTexture(), new StructurePick(t, null)));
                     continue;
                 }
                 List<SeedFinderPickScreen.Option> kinds = new ArrayList<>();
-                kinds.add(SeedFinderPickScreen.Option.leaf(t.getDisplayName() + " (any)", t.getIconTexture(), new StructurePick(t, null)));
+                kinds.add(SeedFinderPickScreen.Option.leaf(t.getDisplayName() + " (any)" + slow, t.getIconTexture(), new StructurePick(t, null)));
                 for (SeedFinder.Variant v : variants) {
-                    kinds.add(SeedFinderPickScreen.Option.leaf(v.label(), v.icon(), new StructurePick(t, v.id())));
+                    kinds.add(SeedFinderPickScreen.Option.leaf(v.label() + slow, v.icon(), new StructurePick(t, v.id())));
                 }
-                options.add(SeedFinderPickScreen.Option.group(t.getDisplayName(), t.getIconTexture(), kinds));
+                options.add(SeedFinderPickScreen.Option.group(t.getDisplayName() + slow, t.getIconTexture(), kinds));
             }
             minecraft.setScreenAndShow(new SeedFinderPickScreen(this, "Pick a structure", options,
                     new StructurePick(c.structure(), c.variant()), picked -> {

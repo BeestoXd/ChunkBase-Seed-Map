@@ -112,6 +112,14 @@ final class SurfaceAndOceanLocators {
 
     private SurfaceAndOceanLocators() {}
 
+    public static final String IGLOO_WITH_BASEMENT = "Igloo (with basement)";
+    public static final String IGLOO_WITHOUT_BASEMENT = "Igloo (without basement)";
+
+    /** "Warm Ocean Ruin (large, cluster)", "Cold Ocean Ruin (small)" and so on. */
+    public static String oceanRuinName(boolean warm, boolean large, boolean cluster) {
+        return (warm ? "Warm" : "Cold") + " Ocean Ruin (" + (large ? "large" : "small") + (cluster ? ", cluster" : "") + ")";
+    }
+
     static Optional<StructureCalculator.StructureLocation> locateIgloo(
             long worldSeed, int chunkX, int chunkZ
     ) {
@@ -143,6 +151,8 @@ final class SurfaceAndOceanLocators {
         WorldgenRandom rand = new WorldgenRandom(new LegacyRandomSource(0L));
         rand.setLargeFeatureSeed(worldSeed, chunkX, chunkZ);
         Rotation rotation = Rotation.getRandom(rand);
+        // IglooPieces#addPieces: the next roll decides the laboratory basement (#66).
+        boolean basement = rand.nextDouble() < 0.5;
         int baseX = chunkX << 4;
         int baseZ = chunkZ << 4;
 
@@ -160,7 +170,8 @@ final class SurfaceAndOceanLocators {
         );
         // IglooPiece embeds floor at surfFreeY - 1, putting localY=4 dome cap at surfFreeY + 3 (stand at + 4).
         return new StructureCalculator.StructureLocation(
-                StructureType.IGLOO, baseX + rxOff, surfFreeY + 4, baseZ + rzOff, chunkX, chunkZ
+                StructureType.IGLOO, baseX + rxOff, surfFreeY + 4, baseZ + rzOff, chunkX, chunkZ,
+                basement ? IGLOO_WITH_BASEMENT : IGLOO_WITHOUT_BASEMENT
         );
     }
 
@@ -381,12 +392,15 @@ final class SurfaceAndOceanLocators {
 
         boolean isWarm;
         float largeProb;
+        float clusterProb;
         if (chosenStructure instanceof OceanRuinStructure ors) {
             isWarm = ors.biomeTemp == OceanRuinStructure.Type.WARM;
             largeProb = ors.largeProbability;
+            clusterProb = ors.clusterProbability;
         } else {
             isWarm = "ocean_ruin_warm".equals(variant);
             largeProb = 0.3f;
+            clusterProb = 0.9f;
         }
 
         WorldgenRandom rand = new WorldgenRandom(new LegacyRandomSource(0L));
@@ -397,6 +411,9 @@ final class SurfaceAndOceanLocators {
                 ? (isLarge ? OCEAN_RUIN_WARM_BIG : OCEAN_RUIN_WARM_SMALL)
                 : (isLarge ? OCEAN_RUIN_COLD_BIG : OCEAN_RUIN_COLD_SMALL);
         String templatePath = templates[rand.nextInt(templates.length)];
+        // OceanRuinPieces#addPieces: a large ruin then rolls for the cluster of small ruins around it (#66).
+        boolean cluster = isLarge && rand.nextFloat() <= clusterProb;
+        String name = oceanRuinName(isWarm, isLarge, cluster);
 
         StructureTemplate template = JigsawStructureLocator.loadTemplate(blockLookup, Identifier.withDefaultNamespace(templatePath));
         if (template == null) {
@@ -449,7 +466,7 @@ final class SurfaceAndOceanLocators {
         BoundingBox finalBb = template.getBoundingBox(settings, new BlockPos(originX, baseY, originZ));
         BlockPos center = finalBb.getCenter();
         return new StructureCalculator.StructureLocation(
-                StructureType.OCEAN_RUIN, center.getX(), finalBb.maxY(), center.getZ(), chunkX, chunkZ
+                StructureType.OCEAN_RUIN, center.getX(), finalBb.maxY(), center.getZ(), chunkX, chunkZ, name
         );
     }
 

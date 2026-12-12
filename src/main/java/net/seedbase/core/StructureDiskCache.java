@@ -269,9 +269,10 @@ public final class StructureDiskCache {
         }
         return switch (type) {
             case GOLDEN_APPLE -> 5;
-            case END_CITY, CAVE, DUNGEON -> 4;
+            // OCEAN_RUIN 4, IGLOO 3, FOSSIL 3, LAVA_POOL 3: names carry the kind (#66).
+            case END_CITY, CAVE, DUNGEON, OCEAN_RUIN -> 4;
             // VILLAGE 3: abandoned villages are named "Zombie ... Village" (#64).
-            case OCEAN_RUIN, END_GATEWAY, RAVINE, IRON_VEIN, COPPER_VEIN, AMETHYST_GEODE, VILLAGE -> 3;
+            case END_GATEWAY, RAVINE, IRON_VEIN, COPPER_VEIN, AMETHYST_GEODE, VILLAGE, IGLOO, FOSSIL, LAVA_POOL -> 3;
             default -> 2;
         };
     }
