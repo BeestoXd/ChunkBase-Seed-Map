@@ -162,9 +162,7 @@ public final class SeedBaseCommand {
                                 if (loc == null) {
                                     ctx.getSource().sendFeedback(Component.literal("§e[SeedBase] No " + type.getDisplayName() + " found within 8000 blocks radius."));
                                 } else {
-                                    int dx = loc.blockX() - originX;
-                                    int dz = loc.blockZ() - originZ;
-                                    int dist = (int) Math.round(Math.sqrt(dx * dx + dz * dz));
+                                    long dist = loc.horizontalDistanceTo(originX, originZ);
 
                                     int tpY = loc.blockY();
                                     if (loc.type() == StructureType.END_CITY) {
