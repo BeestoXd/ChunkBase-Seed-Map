@@ -4,47 +4,40 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
+import net.seedbase.client.SeedReplyParser;
 import net.seedbase.core.SeedManager;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
-
 @Mixin(ClientPacketListener.class)
 public class ClientPacketListenerMixin {
-    private static final Pattern SEED_PATTERN = Pattern.compile("Seed:\\s*\\[?(-?\\d+)\\]?", Pattern.CASE_INSENSITIVE);
 
     @Inject(method = "handleSystemChat", at = @At("HEAD"), cancellable = true)
     private void interceptSeedMessage(ClientboundSystemChatPacket packet, CallbackInfo ci) {
-        String content = packet.content().getString();
-        if (content == null) return;
+        Component message = packet.content();
+        if (message == null) return;
+        String content = message.getString();
 
-        // Check if server replied with the seed
-        if (content.toLowerCase().contains("seed:")) {
-            Matcher matcher = SEED_PATTERN.matcher(content);
-            if (matcher.find()) {
-                try {
-                    long capturedSeed = Long.parseLong(matcher.group(1));
-                    SeedManager.getInstance().setActiveSeed(capturedSeed, true);
-                    SeedManager.getInstance().clearQueryPending();
+        // The reply is matched on its translation key, so it works in every client language.
+        Long capturedSeed = SeedReplyParser.findSeed(message);
+        if (capturedSeed != null) {
+            SeedManager.getInstance().setActiveSeed(capturedSeed, true);
+            SeedManager.getInstance().clearQueryPending();
 
-                    Minecraft client = Minecraft.getInstance();
-                    if (client.player != null) {
-                        client.player.sendSystemMessage(
-                                Component.literal("§a[SeedBase] Seed successfully detected from server: §e" + capturedSeed + " §a(saved for this server)")
-                        );
-                    }
-                    ci.cancel();
-                } catch (Exception ignored) {}
+            Minecraft client = Minecraft.getInstance();
+            if (client != null && client.player != null) {
+                client.player.sendSystemMessage(
+                        Component.literal("§a[SeedBase] Seed successfully detected from server: §e" + capturedSeed + " §a(saved for this server)")
+                );
             }
-        } else if (content.contains("Unknown or incomplete command") && content.contains("seed")) {
+            ci.cancel();
+        } else if (SeedReplyParser.isSeedCommandRejected(message)) {
             // Server restricted /seed command! Suppress the ugly red error and guide the user
             SeedManager.getInstance().clearQueryPending();
             Minecraft client = Minecraft.getInstance();
-            if (client.player != null) {
+            if (client != null && client.player != null) {
                 client.player.sendSystemMessage(
                         Component.literal("§c[SeedBase] This server restricts the /seed command (No permission).")
                 );
