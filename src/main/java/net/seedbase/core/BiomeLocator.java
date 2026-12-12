@@ -7,9 +7,9 @@ import net.minecraft.core.QuartPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
-import net.minecraft.util.Mth;
 import net.minecraft.world.level.LevelReader;
 import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.BiomeManager;
 import net.minecraft.world.level.biome.BiomeSource;
 import net.minecraft.world.level.biome.NoiseBiomeResolver;
 import net.minecraft.world.level.levelgen.RandomState;
@@ -36,12 +36,12 @@ import java.util.function.BooleanSupplier;
  * biome, first match wins. The result is therefore the same block the command prints, not the closest
  * block of the biome.
  *
- * <p>{@link #locateAll} gives one pin per patch of a biome on the map. It reads the same columns the
- * command reads (32 blocks apart, lined up on the origin, the same Ys in the same order) and groups the
- * matching columns into patches of touching columns. Each patch is pinned on the column the command's
- * spiral reaches first, at the Y the command would print there, so the pin nearest to the origin is
- * exactly what {@code /locate biome} prints, and every other pin is what it prints when run from that
- * pin's X and Z at the origin's Y.
+ * <p>{@link #locateAll} gives one pin per patch of a biome on the map. It reads columns on a fixed 32-block
+ * grid where the map tiles read them, groups touching columns into patches, and pins each patch on its
+ * deepest column, so the pin sits inside the area the map colours, on a block whose biome (after the
+ * game's fuzzy zoom, as F3 shows it) is that biome. Unlike {@link #locate} it does not depend on where the
+ * player stands, so pins stay put while the player moves; the nearest pin is therefore not necessarily the
+ * block {@code /locate biome} prints, which is usually on the near rim of a patch.
  */
 public final class BiomeLocator {
     /** Radius and sampling steps {@code LocateCommand#locateBiome} passes to the biome source. */
@@ -169,11 +169,17 @@ public final class BiomeLocator {
     static final int TILE = 16;
     /** Blocks per side of a cached tile; callers that move their search box in these steps reuse whole tiles. */
     public static final int TILE_BLOCKS = TILE * HORIZONTAL_STEP;
-    private record TileKey(long seed, StructureType.Dimension dimension, int offsetX, int offsetZ, int originY, int tileX, int tileZ) {}
-    /** Biome index (into {@link #biomes}) of every sample of a tile, column by column, Ys in search order; -1 for none. */
+    /** Lattice tiles scanned around the search box so patches and their depth are judged past its edge. */
+    private static final int MARGIN_TILES = 1;
+    /** Ys where the Overworld cave biomes are looked for; every other biome is read where the map reads it. */
+    private static final int[] CAVE_YS = {-56, -24, 8, 40};
+    private static final java.util.Set<String> CAVE_BIOMES = java.util.Set.of(
+            "dripstone_caves", "lush_caves", "deep_dark", "sulfur_caves", "ice_caves");
+    private record TileKey(long seed, StructureType.Dimension dimension, int tileX, int tileZ) {}
+    /** Biome index (into {@link #biomes}) of every sample of a tile, column by column, Ys as {@link #sampleYs}; -1 for none. */
     private static final Map<TileKey, byte[]> TILES = ExactStructureHelper.createLruMap(4096);
 
-    private record Sources(BiomeSource source, RandomState randomState) {}
+    private record Sources(BiomeSource source, RandomState randomState, net.minecraft.world.level.chunk.ChunkGenerator generator) {}
 
     private static Sources borrow(long seed, StructureType.Dimension dimension) {
         BiomeMapProvider provider = BiomeMapProvider.getInstance();
@@ -184,17 +190,31 @@ public final class BiomeLocator {
             boolean ready = provider.ensureReady(seed, dimension);
             BiomeSource source = ready ? provider.getActiveBiomeSource() : null;
             RandomState rs = ready ? provider.getRandomState() : null;
+            net.minecraft.world.level.chunk.ChunkGenerator generator = ready ? provider.getActiveGenerator() : null;
             if (previous != null && previous != dimension && previousSeed == seed) {
                 provider.ensureReady(seed, previous);
             }
-            return source == null || rs == null ? null : new Sources(source, rs);
+            return source == null || rs == null ? null : new Sources(source, rs, generator);
         }
     }
 
-    /** The Ys {@code /locate biome} tries in every column, in the order it tries them. */
-    static int[] sampleYs(StructureType.Dimension dimension, int originY) {
-        LevelReader level = levelBounds(dimension);
-        return Mth.outFromOrigin(originY, level.getMinY() + 1, level.getMaxY() + 1, VERTICAL_STEP).toArray();
+    /**
+     * The Ys every lattice column is sampled at: first the Y the map tiles show
+     * ({@link WorldTerrainProvider#tileBiomeY}), then, in the Overworld, the cave Ys.
+     */
+    static int[] sampleYs(StructureType.Dimension dimension) {
+        int mapY = WorldTerrainProvider.tileBiomeY(dimension);
+        if (dimension != StructureType.Dimension.OVERWORLD) {
+            return new int[]{mapY};
+        }
+        int[] ys = new int[1 + CAVE_YS.length];
+        ys[0] = mapY;
+        System.arraycopy(CAVE_YS, 0, ys, 1, CAVE_YS.length);
+        return ys;
+    }
+
+    static boolean isCaveBiome(BiomeEntry biome) {
+        return CAVE_BIOMES.contains(biome.id());
     }
 
     /**
@@ -219,10 +239,18 @@ public final class BiomeLocator {
     }
 
     /**
-     * One pin per patch of each biome inside the block box {@code minX..maxX, minZ..maxZ}, searched from
-     * {@code origin} the way {@code /locate biome} searches. All biomes must belong to one dimension.
-     * Patches cut by the box edge are pinned on their part inside the box, so callers pass a box a bit
-     * larger than what they show.
+     * One pin per patch of each biome inside the block box {@code minX..maxX, minZ..maxZ}. All biomes must
+     * belong to one dimension.
+     *
+     * <p>Columns 32 blocks apart on a fixed world grid are read the way the map is coloured: the noise biome at
+     * the map's Y (cave biomes at the cave Ys instead). Touching columns of a biome form a patch, and the patch
+     * is pinned on its deepest column, the one furthest from any other biome, so the pin sits inside the area
+     * the map shows rather than on its rim. The chosen block must show that biome after the game's per-block
+     * fuzzy zoom too, which is what the map tiles and F3 display. Pins depend only on the seed and the box,
+     * not on where the player stands; {@code origin} only gives the Y of Nether pins.
+     *
+     * <p>Overworld and End pins sit on the generated surface (water surface for oceans and rivers), cave
+     * pins at the cave Y they were found at.
      */
     public static List<BiomePin> locateAll(long seed, List<BiomeEntry> wanted, BlockPos origin,
                                            int minX, int minZ, int maxX, int maxZ, BooleanSupplier cancelled) {
@@ -231,23 +259,20 @@ public final class BiomeLocator {
         Sources sources = borrow(seed, dimension);
         if (sources == null) return List.of();
         List<BiomeEntry> all = biomes(dimension);
-        int[] ys = sampleYs(dimension, origin.getY());
-        int offsetX = Math.floorMod(origin.getX(), HORIZONTAL_STEP);
-        int offsetZ = Math.floorMod(origin.getZ(), HORIZONTAL_STEP);
-        // Lattice column a sits at block x = offsetX + 32 * a.
-        int tileX0 = Math.floorDiv(Math.ceilDiv(minX - offsetX, HORIZONTAL_STEP), TILE);
-        int tileX1 = Math.floorDiv(Math.floorDiv(maxX - offsetX, HORIZONTAL_STEP), TILE);
-        int tileZ0 = Math.floorDiv(Math.ceilDiv(minZ - offsetZ, HORIZONTAL_STEP), TILE);
-        int tileZ1 = Math.floorDiv(Math.floorDiv(maxZ - offsetZ, HORIZONTAL_STEP), TILE);
+        int[] ys = sampleYs(dimension);
+        // Lattice column a sits at block x = 32 * a; the box's columns plus a margin of whole tiles.
+        int boxA0 = Math.ceilDiv(minX, HORIZONTAL_STEP), boxA1 = Math.floorDiv(maxX, HORIZONTAL_STEP);
+        int boxB0 = Math.ceilDiv(minZ, HORIZONTAL_STEP), boxB1 = Math.floorDiv(maxZ, HORIZONTAL_STEP);
+        if (boxA1 < boxA0 || boxB1 < boxB0) return List.of();
+        int tileX0 = Math.floorDiv(boxA0, TILE) - MARGIN_TILES, tileX1 = Math.floorDiv(boxA1, TILE) + MARGIN_TILES;
+        int tileZ0 = Math.floorDiv(boxB0, TILE) - MARGIN_TILES, tileZ1 = Math.floorDiv(boxB1, TILE) + MARGIN_TILES;
         int tilesW = tileX1 - tileX0 + 1, tilesH = tileZ1 - tileZ0 + 1;
-        if (tilesW <= 0 || tilesH <= 0) return List.of();
 
         byte[][] tiles = new byte[tilesW * tilesH][];
         List<int[]> missing = new ArrayList<>();
         for (int tx = 0; tx < tilesW; tx++) {
             for (int tz = 0; tz < tilesH; tz++) {
-                TileKey key = new TileKey(seed, dimension, offsetX, offsetZ, origin.getY(), tileX0 + tx, tileZ0 + tz);
-                byte[] cached = TILES.get(key);
+                byte[] cached = TILES.get(new TileKey(seed, dimension, tileX0 + tx, tileZ0 + tz));
                 if (cached != null) tiles[tx * tilesH + tz] = cached;
                 else missing.add(new int[]{tx, tz});
             }
@@ -256,15 +281,15 @@ public final class BiomeLocator {
         for (int b = 0; b < all.size(); b++) indexOf.put(all.get(b).key(), (byte) b);
         missing.parallelStream().forEach(t -> {
             if (cancelled.getAsBoolean()) return;
-            // A caching resolver per task, like the command's own; the cache only memoises noise values.
+            // A caching resolver per task; the cache only memoises noise values.
             NoiseBiomeResolver resolver = sources.source().createCachingResolver(sources.randomState());
             int ax0 = (tileX0 + t[0]) * TILE, az0 = (tileZ0 + t[1]) * TILE;
             byte[] data = new byte[TILE * TILE * ys.length];
             int n = 0;
             for (int ca = 0; ca < TILE; ca++) {
-                int qx = QuartPos.fromBlock(offsetX + (ax0 + ca) * HORIZONTAL_STEP);
+                int qx = QuartPos.fromBlock((ax0 + ca) * HORIZONTAL_STEP);
                 for (int cb = 0; cb < TILE; cb++) {
-                    int qz = QuartPos.fromBlock(offsetZ + (az0 + cb) * HORIZONTAL_STEP);
+                    int qz = QuartPos.fromBlock((az0 + cb) * HORIZONTAL_STEP);
                     for (int y : ys) {
                         Holder<Biome> h = resolver.getNoiseBiome(qx, QuartPos.fromBlock(y), qz);
                         data[n++] = h.unwrapKey().map(k -> indexOf.getOrDefault(k, (byte) -1)).orElse((byte) -1);
@@ -272,50 +297,59 @@ public final class BiomeLocator {
                 }
             }
             tiles[t[0] * tilesH + t[1]] = data;
-            TILES.put(new TileKey(seed, dimension, offsetX, offsetZ, origin.getY(), tileX0 + t[0], tileZ0 + t[1]), data);
+            TILES.put(new TileKey(seed, dimension, tileX0 + t[0], tileZ0 + t[1]), data);
         });
         if (cancelled.getAsBoolean()) return List.of();
 
-        // Which biomes each column holds at any of its Ys, as a bit mask over the dimension's biome list.
         int w = tilesW * TILE, h = tilesH * TILE;
+        int ax0 = tileX0 * TILE, az0 = tileZ0 * TILE;
+        // Which biomes each column holds, as a bit mask: the map's Y for surface biomes, the cave Ys for cave ones.
+        long caveMask = 0L;
+        for (int b = 0; b < all.size(); b++) {
+            if (isCaveBiome(all.get(b))) caveMask |= 1L << b;
+        }
         long[] present = new long[w * h];
         for (int gx = 0; gx < w; gx++) {
             for (int gz = 0; gz < h; gz++) {
                 byte[] data = tiles[(gx / TILE) * tilesH + gz / TILE];
                 int base = ((gx % TILE) * TILE + gz % TILE) * ys.length;
                 long mask = 0L;
-                for (int k = 0; k < ys.length; k++) {
-                    if (data[base + k] >= 0) mask |= 1L << data[base + k];
+                if (data[base] >= 0) mask |= (1L << data[base]) & ~caveMask;
+                for (int k = 1; k < ys.length; k++) {
+                    if (data[base + k] >= 0) mask |= (1L << data[base + k]) & caveMask;
                 }
                 present[gx * h + gz] = mask;
             }
         }
 
-        int originA = Math.floorDiv(origin.getX(), HORIZONTAL_STEP), originB = Math.floorDiv(origin.getZ(), HORIZONTAL_STEP);
-        int ax0 = tileX0 * TILE, az0 = tileZ0 * TILE;
+        BiomeManager fuzzy = new BiomeManager(sources.source().createCachingResolver(sources.randomState())::getNoiseBiome,
+                BiomeManager.obfuscateSeed(seed));
+        net.minecraft.world.level.LevelHeightAccessor bounds =
+                net.minecraft.world.level.LevelHeightAccessor.create(minY(dimension), height(dimension));
         List<BiomePin> pins = new ArrayList<>();
         int[] queue = new int[w * h];
+        int[] depth = new int[w * h];
         for (BiomeEntry biome : wanted) {
             int bi = all.indexOf(biome);
             if (bi < 0) continue;
             long bit = 1L << bi;
+            boolean cave = isCaveBiome(biome);
+            fillDepth(present, bit, w, h, depth, queue);
             BitSet seen = new BitSet(w * h);
+            List<Integer> patch = new ArrayList<>();
             for (int start = 0; start < w * h; start++) {
-                if ((present[start] & bit) == 0 || seen.get(start)) continue;
+                if ((present[start] & bit) == 0 || seen.get(start) || !inBox(start, h, ax0, az0, boxA0, boxA1, boxB0, boxB1)) continue;
                 if (cancelled.getAsBoolean()) return List.of();
+                // The patch is every touching column of the biome, margin included; it is pinned once, from the
+                // first of its columns inside the box.
+                patch.clear();
                 int head = 0, tail = 0;
                 queue[tail++] = start;
                 seen.set(start);
-                int best = start;
-                long bestOrder = Long.MAX_VALUE;
                 while (head < tail) {
                     int cell = queue[head++];
+                    patch.add(cell);
                     int gx = cell / h, gz = cell % h;
-                    long order = spiralOrder(ax0 + gx - originA, az0 + gz - originB);
-                    if (order < bestOrder) {
-                        bestOrder = order;
-                        best = cell;
-                    }
                     for (int dx = -1; dx <= 1; dx++) {
                         for (int dz = -1; dz <= 1; dz++) {
                             int nx = gx + dx, nz = gz + dz;
@@ -328,21 +362,160 @@ public final class BiomeLocator {
                         }
                     }
                 }
-                int gx = best / h, gz = best % h;
-                byte[] data = tiles[(gx / TILE) * tilesH + gz / TILE];
-                int base = ((gx % TILE) * TILE + gz % TILE) * ys.length;
-                int y = ys[0];
-                for (int k = 0; k < ys.length; k++) {
-                    if (data[base + k] == bi) {
-                        y = ys[k];
-                        break;
-                    }
+                BlockPos pos = pinPatch(patch, depth, h, ax0, az0, boxA0, boxA1, boxB0, boxB1,
+                        biome, bi, cave, tiles, tilesH, ys, fuzzy, sources, bounds, dimension, origin);
+                if (pos != null) {
+                    pins.add(new BiomePin(biome, pos));
                 }
-                pins.add(new BiomePin(biome, new BlockPos(
-                        offsetX + (ax0 + gx) * HORIZONTAL_STEP, y, offsetZ + (az0 + gz) * HORIZONTAL_STEP)));
             }
         }
         return pins;
+    }
+
+    private static boolean inBox(int cell, int h, int ax0, int az0, int boxA0, int boxA1, int boxB0, int boxB1) {
+        int a = ax0 + cell / h, b = az0 + cell % h;
+        return a >= boxA0 && a <= boxA1 && b >= boxB0 && b <= boxB1;
+    }
+
+    /**
+     * Chessboard distance, in columns, from every column of the biome to the nearest column that is not the
+     * biome or lies outside the scanned area; 0 for columns of other biomes.
+     */
+    private static void fillDepth(long[] present, long bit, int w, int h, int[] depth, int[] queue) {
+        int head = 0, tail = 0;
+        for (int gx = 0; gx < w; gx++) {
+            for (int gz = 0; gz < h; gz++) {
+                int cell = gx * h + gz;
+                boolean edge = gx == 0 || gz == 0 || gx == w - 1 || gz == h - 1;
+                if ((present[cell] & bit) == 0) {
+                    depth[cell] = 0;
+                } else if (edge) {
+                    depth[cell] = 1;
+                    queue[tail++] = cell;
+                } else {
+                    depth[cell] = Integer.MAX_VALUE;
+                }
+            }
+        }
+        for (int cell = 0; cell < w * h; cell++) {
+            if (depth[cell] != Integer.MAX_VALUE) continue;
+            int gx = cell / h, gz = cell % h;
+            outer:
+            for (int dx = -1; dx <= 1; dx++) {
+                for (int dz = -1; dz <= 1; dz++) {
+                    if (depth[(gx + dx) * h + gz + dz] == 0) {
+                        depth[cell] = 1;
+                        queue[tail++] = cell;
+                        break outer;
+                    }
+                }
+            }
+        }
+        while (head < tail) {
+            int cell = queue[head++];
+            int gx = cell / h, gz = cell % h;
+            for (int dx = -1; dx <= 1; dx++) {
+                for (int dz = -1; dz <= 1; dz++) {
+                    int nx = gx + dx, nz = gz + dz;
+                    if (nx < 0 || nz < 0 || nx >= w || nz >= h) continue;
+                    int next = nx * h + nz;
+                    if (depth[next] == Integer.MAX_VALUE) {
+                        depth[next] = depth[cell] + 1;
+                        queue[tail++] = next;
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * The block a patch is pinned on: among its columns inside the box, the deepest one whose block shows the
+     * biome after the fuzzy zoom, ties going to the column nearest the middle of the deepest columns and then
+     * to the north-west one. {@code null} if no column inside the box shows the biome.
+     */
+    private static BlockPos pinPatch(List<Integer> patch, int[] depth, int h, int ax0, int az0,
+                                     int boxA0, int boxA1, int boxB0, int boxB1,
+                                     BiomeEntry biome, int bi, boolean cave, byte[][] tiles, int tilesH, int[] ys,
+                                     BiomeManager fuzzy, Sources sources, net.minecraft.world.level.LevelHeightAccessor bounds,
+                                     StructureType.Dimension dimension, BlockPos origin) {
+        List<Integer> candidates = new ArrayList<>();
+        for (int cell : patch) {
+            if (inBox(cell, h, ax0, az0, boxA0, boxA1, boxB0, boxB1)) candidates.add(cell);
+        }
+        // Middle of the patch's deepest columns, so a wide flat core is pinned near its centre.
+        int maxDepth = 0;
+        for (int cell : candidates) maxDepth = Math.max(maxDepth, depth[cell]);
+        double sumA = 0, sumB = 0;
+        int count = 0;
+        for (int cell : candidates) {
+            if (depth[cell] == maxDepth) {
+                sumA += cell / h;
+                sumB += cell % h;
+                count++;
+            }
+        }
+        double midA = count == 0 ? 0 : sumA / count, midB = count == 0 ? 0 : sumB / count;
+        candidates.sort((c1, c2) -> {
+            if (depth[c1] != depth[c2]) return Integer.compare(depth[c2], depth[c1]);
+            double d1 = Math.pow(c1 / h - midA, 2) + Math.pow(c1 % h - midB, 2);
+            double d2 = Math.pow(c2 / h - midA, 2) + Math.pow(c2 % h - midB, 2);
+            if (d1 != d2) return Double.compare(d1, d2);
+            return Integer.compare(c1, c2);
+        });
+        ResourceKey<Biome> key = biome.key();
+        for (int cell : candidates) {
+            int gx = cell / h, gz = cell % h;
+            int x = (ax0 + gx) * HORIZONTAL_STEP, z = (az0 + gz) * HORIZONTAL_STEP;
+            int sampleY = ys[0];
+            if (cave) {
+                byte[] data = tiles[(gx / TILE) * tilesH + gz / TILE];
+                int base = ((gx % TILE) * TILE + gz % TILE) * ys.length;
+                for (int k = 1; k < ys.length; k++) {
+                    if (data[base + k] == bi) {
+                        sampleY = ys[k];
+                        break;
+                    }
+                }
+            }
+            // The fuzzy zoom shifts biome edges by a few blocks, so a column right at an edge may still show a
+            // neighbour; take the nearest block around it that shows the biome.
+            for (int[] off : NUDGES) {
+                int bx = x + off[0], bz = z + off[1];
+                if (fuzzy.getBiome(new BlockPos(bx, sampleY, bz)).is(key)) {
+                    return new BlockPos(bx, pinY(cave, sampleY, bx, bz, sources, bounds, dimension, origin), bz);
+                }
+            }
+        }
+        return null;
+    }
+
+    /** Block offsets tried around a column, nearest first. */
+    private static final int[][] NUDGES = buildNudges();
+
+    private static int[][] buildNudges() {
+        List<int[]> offs = new ArrayList<>();
+        for (int dx = -8; dx <= 8; dx += 4) {
+            for (int dz = -8; dz <= 8; dz += 4) offs.add(new int[]{dx, dz});
+        }
+        offs.sort((o1, o2) -> o1[0] * o1[0] + o1[1] * o1[1] != o2[0] * o2[0] + o2[1] * o2[1]
+                ? Integer.compare(o1[0] * o1[0] + o1[1] * o1[1], o2[0] * o2[0] + o2[1] * o2[1])
+                : o1[0] != o2[0] ? Integer.compare(o1[0], o2[0]) : Integer.compare(o1[1], o2[1]));
+        return offs.toArray(new int[0][]);
+    }
+
+    private static int pinY(boolean cave, int sampleY, int x, int z, Sources sources,
+                            net.minecraft.world.level.LevelHeightAccessor bounds, StructureType.Dimension dimension, BlockPos origin) {
+        if (cave) return sampleY;
+        if (dimension == StructureType.Dimension.NETHER || sources.generator() == null) {
+            return Math.clamp(origin.getY(), bounds.getMinY() + 1, bounds.getMaxY());
+        }
+        try {
+            int surface = sources.generator().getFirstFreeHeight(x, z,
+                    net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE_WG, bounds, sources.randomState());
+            if (surface > bounds.getMinY() + 1) return surface;
+        } catch (Throwable ignored) {
+        }
+        return Math.clamp(origin.getY(), bounds.getMinY() + 1, bounds.getMaxY());
     }
 
     /** The search only asks the level for its Y range; everything else comes from the biome source. */

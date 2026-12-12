@@ -13,7 +13,6 @@ import java.util.Comparator;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -47,11 +46,12 @@ class TrackedBiomePin264Test {
 
     @Test
     void trackedPinIsPinnedAgainAfterThePlayerMoves() {
-        BlockPos tracked = nearestTo(plainsPins(TRACKED_FROM, 512, -512), TRACKED_FROM);
-        assertEquals(new BlockPos(370, 96, -669), tracked, "nearest plains pin is what /locate biome prints");
+        List<BlockPos> fromTracked = plainsPins(TRACKED_FROM, 512, -512);
+        BlockPos tracked = nearestTo(fromTracked, TRACKED_FROM);
 
-        // Searching from where the player stands now pins every patch somewhere else, so the old pin is gone.
-        assertFalse(plainsPins(WALKED_TO, 512, -512).contains(tracked));
+        // Pins no longer depend on where the player stands (issue #56), so walking leaves every pin in place.
+        assertEquals(fromTracked.stream().map(p -> p.atY(0)).toList(),
+                plainsPins(WALKED_TO, 512, -512).stream().map(p -> p.atY(0)).toList());
 
         WaypointManager.getInstance().setWaypoint(StructureType.BIOME, PLAINS.displayName(),
                 tracked.getX(), tracked.getY(), tracked.getZ(), StructureType.Dimension.OVERWORLD, TRACKED_FROM);
