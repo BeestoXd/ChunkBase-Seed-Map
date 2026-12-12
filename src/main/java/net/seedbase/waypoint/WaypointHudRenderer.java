@@ -15,6 +15,8 @@ import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
 public class WaypointHudRenderer implements HudElement {
+    /** Blocks above the ground a tracked biome's marker floats at. */
+    private static final double BIOME_MARKER_LIFT = 4.0;
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor context) {
@@ -59,6 +61,21 @@ public class WaypointHudRenderer implements HudElement {
                     }
                     exactTargetY = wp.y() + 0.35;
                 }
+            } else if (wp.type() == StructureType.BIOME) {
+                // A biome pin marks an area, not a block, so its marker floats clear of the ground (#58).
+                int groundY = wp.y();
+                int cx = wp.x() >> 4;
+                int cz = wp.z() >> 4;
+                boolean underground = net.seedbase.core.BiomeLocator.byDisplayName(wp.name())
+                        .map(net.seedbase.core.BiomeLocator::isCaveBiome).orElse(false);
+                if (!underground && wp.dimension() != StructureType.Dimension.NETHER
+                        && client.level.getChunkSource().hasChunk(cx, cz)) {
+                    int ground = client.level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE, wp.x(), wp.z());
+                    if (ground > client.level.getMinY()) {
+                        groundY = ground;
+                    }
+                }
+                exactTargetY = groundY + BIOME_MARKER_LIFT;
             } else if (net.seedbase.core.StructureCalculator.isSurfaceStructure(wp.type())) {
                 int cx = wp.x() >> 4;
                 int cz = wp.z() >> 4;

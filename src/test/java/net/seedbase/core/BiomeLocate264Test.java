@@ -211,11 +211,50 @@ class BiomeLocate264Test {
                 if (c[0] >= boxA0 && c[0] <= boxA1 && c[1] >= boxB0 && c[1] <= boxB1) best = Math.max(best, depthOf(grid, in, c[0], c[1]));
             }
             int pinDepth = depthOf(grid, in, pi, pj);
-            if (pinDepth < best) shallow.add(id + " pin " + pin.pos().toShortString() + " depth " + pinDepth + " < " + best);
+            if (pinDepth < best) {
+                // A land biome may give up depth for dry ground (#58): then the pin is dry and every deeper column is wet.
+                boolean allowed = !BiomeLocator.isWaterBiome(pin.biome()) && dry(provider, pin.pos().getX(), pin.pos().getZ());
+                for (int[] c : cells) {
+                    if (!allowed) break;
+                    if (c[0] < boxA0 || c[0] > boxA1 || c[1] < boxB0 || c[1] > boxB1 || depthOf(grid, in, c[0], c[1]) <= pinDepth) continue;
+                    if (dry(provider, (a0 + c[0]) * 32, (b0 + c[1]) * 32)) allowed = false;
+                }
+                if (!allowed) shallow.add(id + " pin " + pin.pos().toShortString() + " depth " + pinDepth + " < " + best);
+            }
             checked++;
         }
         assertTrue(checked >= 20, "only " + checked + " patches checked");
         assertTrue(shallow.isEmpty(), shallow.size() + " of " + checked + " pins are not on the deepest column:\n" + String.join("\n", shallow));
+    }
+
+    private static boolean dry(BiomeMapProvider provider, int x, int z) {
+        var acc = net.minecraft.world.level.LevelHeightAccessor.create(-64, 384);
+        int surface = provider.getActiveGenerator().getFirstFreeHeight(x, z,
+                net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE_WG, acc, provider.getRandomState());
+        int floor = provider.getActiveGenerator().getFirstFreeHeight(x, z,
+                net.minecraft.world.level.levelgen.Heightmap.Types.OCEAN_FLOOR_WG, acc, provider.getRandomState());
+        return floor >= surface;
+    }
+
+    /**
+     * Land biome pins stand on dry ground wherever their patch has some. The Plains patch at 384, -800 on the
+     * tracked-pin seed is the case from #58: its deepest column is a lake 14 blocks deep.
+     */
+    @Test
+    void landPinsStandOnDryGround() {
+        long lakeSeed = -5932460175600377930L;
+        BiomeLocator.BiomeEntry plains = BiomeLocator.byId("plains").orElseThrow();
+        BlockPos o = new BlockPos(400, 120, -600);
+        List<BiomeLocator.BiomePin> pins = BiomeLocator.locateAll(lakeSeed, List.of(plains), o,
+                o.getX() - 1536, o.getZ() - 1536, o.getX() + 1536, o.getZ() + 1536, () -> false);
+        BiomeMapProvider provider = BiomeMapProvider.getInstance();
+        assertTrue(provider.ensureReady(lakeSeed, StructureType.Dimension.OVERWORLD));
+        assertTrue(pins.stream().noneMatch(p -> p.pos().getX() == 384 && p.pos().getZ() == -800), "pin still in the lake");
+        List<String> wet = new ArrayList<>();
+        for (BiomeLocator.BiomePin pin : pins) {
+            if (!dry(provider, pin.pos().getX(), pin.pos().getZ())) wet.add(pin.pos().toShortString());
+        }
+        assertTrue(wet.isEmpty(), wet.size() + " of " + pins.size() + " plains pins are in water: " + wet);
     }
 
     /** Chessboard distance in columns from (i, j) to the nearest column outside its patch. */
