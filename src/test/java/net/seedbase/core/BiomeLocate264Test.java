@@ -4,6 +4,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Holder;
 import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.BiomeManager;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -26,8 +27,9 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Biome pins against {@code /locate biome} on a vanilla 26.4 dedicated server (issue #33). The expected
- * results in {@code locate-biome-vanilla-264.txt} were taken over RCON with
+ * {@link BiomeLocator#locate} against {@code /locate biome} on a vanilla 26.4 dedicated server (issue #33), and
+ * the map's biome pins against what the map shows (issue #56). The expected results in
+ * {@code locate-biome-vanilla-264.txt} were taken over RCON with
  * {@code execute in <dimension> positioned <origin> run locate biome minecraft:<biome>}.
  */
 class BiomeLocate264Test {
@@ -114,67 +116,118 @@ class BiomeLocate264Test {
         }
     }
 
-    /**
-     * The map pins every patch of a biome. Around each vanilla origin, the pin the /locate spiral reaches
-     * first must be the exact block the vanilla server printed.
-     */
-    @Test
-    void nearestPinIsWhatLocateBiomePrints() throws IOException {
-        int box = 2560;
-        Map<String, List<VanillaCase>> byOrigin = new LinkedHashMap<>();
-        for (VanillaCase c : vanillaCases()) {
-            byOrigin.computeIfAbsent(c.biome().dimension() + " " + c.origin().toShortString(), k -> new ArrayList<>()).add(c);
-        }
-        List<String> mismatches = new ArrayList<>();
-        int checked = 0;
-        for (List<VanillaCase> group : byOrigin.values()) {
-            BlockPos o = group.get(0).origin();
-            List<BiomeLocator.BiomeEntry> biomes = group.stream().map(VanillaCase::biome).toList();
-            List<BiomeLocator.BiomePin> pins = BiomeLocator.locateAll(SEED, biomes, o,
-                    o.getX() - box, o.getZ() - box, o.getX() + box, o.getZ() + box, () -> false);
-            for (VanillaCase c : group) {
-                // Results further out than the box can be pinned on a patch whose nearer column lies outside it.
-                if (c.result() == null || Math.max(Math.abs(c.result().getX() - o.getX()), Math.abs(c.result().getZ() - o.getZ())) > box - 512) {
-                    continue;
-                }
-                BlockPos nearest = null;
-                long best = Long.MAX_VALUE;
-                for (BiomeLocator.BiomePin pin : pins) {
-                    if (!pin.biome().equals(c.biome())) continue;
-                    long order = BiomeLocator.spiralOrder((pin.pos().getX() - o.getX()) / 32, (pin.pos().getZ() - o.getZ()) / 32);
-                    if (order < best) {
-                        best = order;
-                        nearest = pin.pos();
-                    }
-                }
-                if (!c.result().equals(nearest)) {
-                    mismatches.add(c.line() + " -> nearest pin " + (nearest == null ? "NONE" : nearest.toShortString()));
-                }
-                checked++;
-            }
-        }
-        assertTrue(checked >= 150, "only " + checked + " cases fell inside the box");
-        assertTrue(mismatches.isEmpty(), mismatches.size() + " of " + checked + " differ:\n" + String.join("\n", mismatches));
+    private static final BlockPos PIN_ORIGIN = new BlockPos(-2354, 70, 1921);
+    private static final int PIN_BOX = 3000;
+
+    private static List<BiomeLocator.BiomePin> overworldPins(BlockPos origin) {
+        return BiomeLocator.locateAll(SEED, BiomeLocator.biomes(StructureType.Dimension.OVERWORLD), origin,
+                PIN_ORIGIN.getX() - PIN_BOX, PIN_ORIGIN.getZ() - PIN_BOX, PIN_ORIGIN.getX() + PIN_BOX, PIN_ORIGIN.getZ() + PIN_BOX, () -> false);
     }
 
-    /** Standing on any pin's X and Z at the origin's Y, /locate biome prints that pin, 0 blocks away. */
+    /** Every pin stands on a block of its own biome as the map and F3 show it, not on a river or shore next to it. */
     @Test
-    void everyPinIsALocateBiomeResult() {
-        BlockPos origin = new BlockPos(-2354, 70, 1921);
-        List<BiomeLocator.BiomeEntry> biomes = BiomeLocator.biomes(StructureType.Dimension.OVERWORLD);
-        List<BiomeLocator.BiomePin> pins = BiomeLocator.locateAll(SEED, biomes, origin,
-                origin.getX() - 3000, origin.getZ() - 3000, origin.getX() + 3000, origin.getZ() + 3000, () -> false);
+    void everyPinShowsItsBiomeOnTheMap() {
+        BiomeMapProvider provider = BiomeMapProvider.getInstance();
+        assertTrue(provider.ensureReady(SEED, StructureType.Dimension.OVERWORLD));
+        var resolver = provider.getActiveBiomeSource().createCachingResolver(provider.getRandomState());
+        BiomeManager fuzzy = new BiomeManager(resolver::getNoiseBiome, BiomeManager.obfuscateSeed(SEED));
+        List<BiomeLocator.BiomePin> pins = overworldPins(PIN_ORIGIN);
         Map<BiomeLocator.BiomeEntry, Integer> perBiome = new LinkedHashMap<>();
+        List<String> wrong = new ArrayList<>();
         for (BiomeLocator.BiomePin pin : pins) {
             BlockPos p = pin.pos();
-            assertEquals(0, Math.floorMod(p.getX() - origin.getX(), 32), "pin off the /locate column grid: " + p.toShortString());
-            assertEquals(0, Math.floorMod(p.getZ() - origin.getZ(), 32), "pin off the /locate column grid: " + p.toShortString());
-            BlockPos standing = new BlockPos(p.getX(), origin.getY(), p.getZ());
-            assertEquals(Optional.of(p), BiomeLocator.locate(SEED, pin.biome(), standing),
-                    pin.biome().id() + " pin " + p.toShortString());
+            int y = BiomeLocator.isCaveBiome(pin.biome()) ? p.getY() : WorldTerrainProvider.tileBiomeY(StructureType.Dimension.OVERWORLD);
+            Holder<Biome> shown = fuzzy.getBiome(new BlockPos(p.getX(), y, p.getZ()));
+            if (!shown.is(pin.biome().key())) {
+                wrong.add(pin.biome().id() + " pin " + p.toShortString() + " shows " + shown.unwrapKey().orElseThrow().identifier());
+            }
             perBiome.merge(pin.biome(), 1, Integer::sum);
         }
-        assertTrue(perBiome.values().stream().anyMatch(n -> n > 1), "some biome should have more than one patch here");
+        assertTrue(wrong.isEmpty(), wrong.size() + " of " + pins.size() + " pins stand on another biome:\n" + String.join("\n", wrong));
         assertTrue(perBiome.getOrDefault(BiomeLocator.byId("plains").orElseThrow(), 0) > 1, "plains: " + perBiome);
+        assertTrue(perBiome.keySet().stream().anyMatch(BiomeLocator::isCaveBiome), "cave biomes are pinned too: " + perBiome);
+    }
+
+    /** Pins depend on the seed and the searched area only, so walking around does not move them. */
+    @Test
+    void pinsDoNotMoveWithThePlayer() {
+        List<BiomeLocator.BiomePin> here = overworldPins(PIN_ORIGIN).stream()
+                .filter(p -> !BiomeLocator.isCaveBiome(p.biome())).toList();
+        List<BiomeLocator.BiomePin> walked = overworldPins(PIN_ORIGIN.offset(7, 45, -13)).stream()
+                .filter(p -> !BiomeLocator.isCaveBiome(p.biome())).toList();
+        assertEquals(here, walked);
+    }
+
+    /**
+     * Each pin is on the deepest column of its patch: no column of the same patch, among the columns the map
+     * reads 32 blocks apart, is further from every other biome. Only patches well inside the box are checked.
+     */
+    @Test
+    void pinsSitOnTheDeepestColumnOfTheirPatch() {
+        BiomeMapProvider provider = BiomeMapProvider.getInstance();
+        assertTrue(provider.ensureReady(SEED, StructureType.Dimension.OVERWORLD));
+        var resolver = provider.getActiveBiomeSource().createCachingResolver(provider.getRandomState());
+        int mapQY = net.minecraft.core.QuartPos.fromBlock(WorldTerrainProvider.tileBiomeY(StructureType.Dimension.OVERWORLD));
+        int a0 = Math.floorDiv(PIN_ORIGIN.getX() - PIN_BOX, 32) - 16, b0 = Math.floorDiv(PIN_ORIGIN.getZ() - PIN_BOX, 32) - 16;
+        int n = (2 * PIN_BOX) / 32 + 33;
+        String[][] grid = new String[n][n];
+        for (int i = 0; i < n; i++) {
+            for (int j = 0; j < n; j++) {
+                grid[i][j] = resolver.getNoiseBiome((a0 + i) * 8, mapQY, (b0 + j) * 8).unwrapKey().orElseThrow().identifier().getPath();
+            }
+        }
+        int checked = 0;
+        List<String> shallow = new ArrayList<>();
+        for (BiomeLocator.BiomePin pin : overworldPins(PIN_ORIGIN)) {
+            if (BiomeLocator.isCaveBiome(pin.biome())) continue;
+            String id = pin.biome().id();
+            int pi = Math.round((pin.pos().getX() - a0 * 32) / 32f), pj = Math.round((pin.pos().getZ() - b0 * 32) / 32f);
+            if (!id.equals(grid[pi][pj])) continue; // nudged off a rim column by the fuzzy zoom
+            // Flood the patch; skip it if it reaches the edge of the sampled grid.
+            boolean[][] in = new boolean[n][n];
+            java.util.ArrayDeque<int[]> queue = new java.util.ArrayDeque<>();
+            queue.add(new int[]{pi, pj});
+            in[pi][pj] = true;
+            boolean touchesEdge = false;
+            List<int[]> cells = new ArrayList<>();
+            while (!queue.isEmpty()) {
+                int[] c = queue.poll();
+                cells.add(c);
+                if (c[0] == 0 || c[1] == 0 || c[0] == n - 1 || c[1] == n - 1) touchesEdge = true;
+                for (int dx = -1; dx <= 1; dx++) {
+                    for (int dz = -1; dz <= 1; dz++) {
+                        int x = c[0] + dx, z = c[1] + dz;
+                        if (x < 0 || z < 0 || x >= n || z >= n || in[x][z] || !id.equals(grid[x][z])) continue;
+                        in[x][z] = true;
+                        queue.add(new int[]{x, z});
+                    }
+                }
+            }
+            if (touchesEdge) continue;
+            int boxA0 = Math.ceilDiv(PIN_ORIGIN.getX() - PIN_BOX, 32) - a0, boxA1 = Math.floorDiv(PIN_ORIGIN.getX() + PIN_BOX, 32) - a0;
+            int boxB0 = Math.ceilDiv(PIN_ORIGIN.getZ() - PIN_BOX, 32) - b0, boxB1 = Math.floorDiv(PIN_ORIGIN.getZ() + PIN_BOX, 32) - b0;
+            int best = 0;
+            for (int[] c : cells) {
+                if (c[0] >= boxA0 && c[0] <= boxA1 && c[1] >= boxB0 && c[1] <= boxB1) best = Math.max(best, depthOf(grid, in, c[0], c[1]));
+            }
+            int pinDepth = depthOf(grid, in, pi, pj);
+            if (pinDepth < best) shallow.add(id + " pin " + pin.pos().toShortString() + " depth " + pinDepth + " < " + best);
+            checked++;
+        }
+        assertTrue(checked >= 20, "only " + checked + " patches checked");
+        assertTrue(shallow.isEmpty(), shallow.size() + " of " + checked + " pins are not on the deepest column:\n" + String.join("\n", shallow));
+    }
+
+    /** Chessboard distance in columns from (i, j) to the nearest column outside its patch. */
+    private static int depthOf(String[][] grid, boolean[][] in, int i, int j) {
+        for (int r = 1; ; r++) {
+            for (int dx = -r; dx <= r; dx++) {
+                for (int dz = -r; dz <= r; dz++) {
+                    if (Math.max(Math.abs(dx), Math.abs(dz)) != r) continue;
+                    int x = i + dx, z = j + dz;
+                    if (x < 0 || z < 0 || x >= grid.length || z >= grid.length || !in[x][z]) return r;
+                }
+            }
+        }
     }
 }
