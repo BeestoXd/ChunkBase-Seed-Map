@@ -193,8 +193,13 @@ public final class SeedBaseCommand {
                     .then(ClientCommands.literal("locate")
                         .then(ClientCommands.argument("structure", StringArgumentType.string())
                             .suggests((ctx, builder) -> {
+                                // Brigadier does not filter suggestions itself; match like vanilla, at the start or after '_'.
+                                String typed = builder.getRemainingLowerCase();
                                 for (StructureType type : StructureType.values()) {
-                                    builder.suggest(type.getId());
+                                    String id = type.getId();
+                                    if (type != StructureType.BIOME && (id.startsWith(typed) || id.contains("_" + typed))) {
+                                        builder.suggest(id);
+                                    }
                                 }
                                 return builder.buildFuture();
                             })
@@ -203,6 +208,11 @@ public final class SeedBaseCommand {
                                 StructureType type = StructureType.fromId(strId);
                                 if (type == null) {
                                     ctx.getSource().sendError(Component.literal("§c[SeedBase] Unknown structure: " + strId));
+                                    return 0;
+                                }
+                                if (type == StructureType.BIOME) {
+                                    // BIOME is only the map's pin type for the Biome dropdown; it has no structure locator (#50).
+                                    ctx.getSource().sendError(Component.literal("§c[SeedBase] Biomes can't be located with this command. Open the map and pick them in the Features drawer's Biomes dropdown to pin them."));
                                     return 0;
                                 }
 
