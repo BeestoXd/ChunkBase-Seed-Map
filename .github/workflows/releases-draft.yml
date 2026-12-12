@@ -16,7 +16,7 @@ on:
         description: 'Fetch commits since Commit ID or URL'
         required: false
         type: string
-        default: 'https://github.com/BeestoXd/ChunkBase-Seed-Map/issues/44'
+        default: 'b9813359879c4687bc6518c4a2f12f7393e4bc4f'
       is_prerelease:
         description: 'Mark as pre-release'
         required: false
