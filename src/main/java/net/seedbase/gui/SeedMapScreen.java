@@ -292,6 +292,13 @@ public class SeedMapScreen extends Screen {
                         } catch (NumberFormatException e) {
                             parsed = text.hashCode();
                         }
+                        if (parsed == 0L) {
+                            // 0 means "no seed" throughout SeedBase, so it can never be applied or saved (#47).
+                            long current = SeedManager.getInstance().getActiveSeed();
+                            seedInputField.setValue(current == 0L ? "" : String.valueOf(current));
+                            showNotification("Seed 0 is not supported");
+                            return;
+                        }
                         boolean resetCompleted = SeedManager.getInstance().switchActiveSeed(parsed, true);
                         showNotification(resetCompleted ? "Seed saved: " + parsed + " (Completed reset)" : "Seed saved: " + parsed);
                         skipNextContextSync = true;

@@ -176,6 +176,11 @@ public final class SeedBaseCommand {
                                 } catch (NumberFormatException e) {
                                     seed = value.hashCode();
                                 }
+                                if (seed == 0L) {
+                                    // 0 means "no seed" throughout SeedBase, so it can never be applied or saved (#47).
+                                    ctx.getSource().sendError(Component.literal("§c[SeedBase] Seed 0 is not supported. The current seed was not changed."));
+                                    return 0;
+                                }
                                 boolean resetCompleted = SeedManager.getInstance().switchActiveSeed(seed, true);
                                 ctx.getSource().sendFeedback(Component.literal(
                                         "§a[SeedBase] Seed successfully set to: §e" + seed
