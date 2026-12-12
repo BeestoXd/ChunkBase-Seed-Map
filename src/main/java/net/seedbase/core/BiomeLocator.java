@@ -213,7 +213,7 @@ public final class BiomeLocator {
         return ys;
     }
 
-    static boolean isCaveBiome(BiomeEntry biome) {
+    public static boolean isCaveBiome(BiomeEntry biome) {
         return CAVE_BIOMES.contains(biome.id());
     }
 
@@ -249,8 +249,9 @@ public final class BiomeLocator {
      * fuzzy zoom too, which is what the map tiles and F3 display. Pins depend only on the seed and the box,
      * not on where the player stands; {@code origin} only gives the Y of Nether pins.
      *
-     * <p>Overworld and End pins sit on the generated surface (water surface for oceans and rivers), cave
-     * pins at the cave Y they were found at.
+     * <p>Overworld and End pins sit on the generated surface, cave pins at the cave Y they were found at. A land
+     * biome's pin goes on the deepest column that is dry ground; only a patch that is under water throughout
+     * is pinned on the water. Oceans and rivers are pinned on the water surface.
      */
     public static List<BiomePin> locateAll(long seed, List<BiomeEntry> wanted, BlockPos origin,
                                            int minX, int minZ, int maxX, int maxZ, BooleanSupplier cancelled) {
@@ -463,6 +464,10 @@ public final class BiomeLocator {
             return Integer.compare(c1, c2);
         });
         ResourceKey<Biome> key = biome.key();
+        // A land biome is pinned on dry ground when the patch has any (#58): its deepest column can be a lake.
+        boolean wantDry = !cave && !isWaterBiome(biome) && dimension == StructureType.Dimension.OVERWORLD && sources.generator() != null;
+        BlockPos wet = null;
+        int dryChecks = 0;
         for (int cell : candidates) {
             int gx = cell / h, gz = cell % h;
             int x = (ax0 + gx) * HORIZONTAL_STEP, z = (az0 + gz) * HORIZONTAL_STEP;
@@ -481,12 +486,37 @@ public final class BiomeLocator {
             // neighbour; take the nearest block around it that shows the biome.
             for (int[] off : NUDGES) {
                 int bx = x + off[0], bz = z + off[1];
-                if (fuzzy.getBiome(new BlockPos(bx, sampleY, bz)).is(key)) {
-                    return new BlockPos(bx, pinY(cave, sampleY, bx, bz, sources, bounds, dimension, origin), bz);
+                if (!fuzzy.getBiome(new BlockPos(bx, sampleY, bz)).is(key)) continue;
+                int y = pinY(cave, sampleY, bx, bz, sources, bounds, dimension, origin);
+                if (!wantDry || isDry(bx, y, bz, sources, bounds)) {
+                    return new BlockPos(bx, y, bz);
                 }
+                if (wet == null) wet = new BlockPos(bx, y, bz);
+                break;
+            }
+            if (wet != null && ++dryChecks >= MAX_DRY_CHECKS) {
+                break;
             }
         }
-        return null;
+        return wet;
+    }
+
+    /** Columns tried per patch before a land biome settles for its deepest column under water. */
+    private static final int MAX_DRY_CHECKS = 48;
+
+    public static boolean isWaterBiome(BiomeEntry biome) {
+        return biome.id().contains("ocean") || biome.id().contains("river");
+    }
+
+    /** True when no water or lava lies on the generated ground under {@code surfaceY}, the column's first free Y. */
+    private static boolean isDry(int x, int surfaceY, int z, Sources sources, net.minecraft.world.level.LevelHeightAccessor bounds) {
+        try {
+            int floor = sources.generator().getFirstFreeHeight(x, z,
+                    net.minecraft.world.level.levelgen.Heightmap.Types.OCEAN_FLOOR_WG, bounds, sources.randomState());
+            return floor >= surfaceY;
+        } catch (Throwable ignored) {
+            return true;
+        }
     }
 
     /** Block offsets tried around a column, nearest first. */
