@@ -947,7 +947,7 @@ public class SeedMapScreen extends Screen {
         int sy = (int) Math.round(height / 2.0 + (previewSpawn.getZ() - centerZ) * zoom);
         if (sx < -20 || sx > width + 20 || sy < -20 || sy > height + 20) return;
         int size = 18;
-        context.fill(sx - size / 2 - 2, sy - size / 2 - 2, sx + size / 2 + 2, sy + size / 2 + 2, 0xCC000000);
+        // Drawn like every other map pin: the icon's own transparency, no backing square.
         StructureIconRenderer.renderIcon(context, SPAWN_ICON, sx - size / 2, sy - size / 2, size, size, false);
         if ((!filterDrawerOpen || mouseX > DRAWER_WIDTH) && Math.abs(mouseX - sx) <= 10 && Math.abs(mouseY - sy) <= 10) {
             context.setComponentTooltipForNextFrame(font, List.of(
@@ -1007,9 +1007,15 @@ public class SeedMapScreen extends Screen {
 
         if (isPreview()) {
             // No player in a preview: the bottom bar's right side shows which seed this is instead.
-            String previewText = "Preview seed: " + seed;
-            int pTextWidth = font.width(previewText);
-            context.text(font, Component.literal(previewText), width - pTextWidth - 12, bottomY + 8, 0xFF64B5F6, true);
+            // Keep clear of the cursor readout on narrow (high GUI scale) screens: shorten, then leave it out.
+            int freeFrom = 12 + font.width(coordText) + 12;
+            for (String previewText : new String[]{"Preview seed: " + seed, "Seed: " + seed}) {
+                int pTextWidth = font.width(previewText);
+                if (width - pTextWidth - 12 >= freeFrom) {
+                    context.text(font, Component.literal(previewText), width - pTextWidth - 12, bottomY + 8, 0xFF64B5F6, true);
+                    break;
+                }
+            }
         } else if (client.player != null) {
             String playerText = String.format("Player: X: %d, Y: %d, Z: %d",
                     client.player.getBlockX(), client.player.getBlockY(), client.player.getBlockZ());
