@@ -10,10 +10,19 @@ import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.Climate;
 import net.minecraft.world.level.biome.NoiseBiomeResolver;
 import net.minecraft.world.level.biome.TheEndBiomeSource;
+import net.minecraft.SharedConstants;
+import net.minecraft.util.context.ContextMap;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.dimension.DimensionType;
+import net.minecraft.world.level.levelgen.Aquifer;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
+import net.minecraft.world.level.levelgen.NoiseChunk;
+import net.minecraft.world.level.levelgen.NoiseColumn;
 import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
+import net.minecraft.world.level.levelgen.NoiseSettings;
 import net.minecraft.world.level.levelgen.RandomState;
+import net.minecraft.world.level.levelgen.densityfunction.DensityVolume;
 import net.minecraft.world.level.levelgen.densityfunction.SamplerContext;
 import net.minecraft.world.level.levelgen.synth.NormalNoise;
 
@@ -188,6 +197,86 @@ final class ExactStructureHelper {
         return ctx.generator().getFirstOccupiedHeight(
                 blockX, blockZ, Heightmap.Types.OCEAN_FLOOR_WG, ctx.heightAcc(), ctx.randomState()
         );
+    }
+
+    /**
+     * Base-terrain heights for every column of a block rectangle, sampled as one noise volume.
+     * Vanilla {@code NoiseBasedChunkGenerator.getBaseColumn} samples a 1-wide volume per column; density
+     * and aquifer results are position-deterministic, so one wide volume yields the same columns while
+     * sharing the noise cells between neighbours instead of resampling them for every column.
+     */
+    static final class TerrainPatch {
+        private final int minX;
+        private final int minZ;
+        private final int sizeZ;
+        private final int[] topSolidY;
+        private final int[] topBlockY;
+
+        private TerrainPatch(int minX, int minZ, int sizeZ, int[] topSolidY, int[] topBlockY) {
+            this.minX = minX;
+            this.minZ = minZ;
+            this.sizeZ = sizeZ;
+            this.topSolidY = topSolidY;
+            this.topBlockY = topBlockY;
+        }
+
+        /** Same as {@code getFirstOccupiedHeight(x, z, OCEAN_FLOOR_WG, ...)}. */
+        int oceanFloorOccupiedY(int blockX, int blockZ) {
+            return topSolidY[index(blockX, blockZ)];
+        }
+
+        /** Same as {@code getFirstOccupiedHeight(x, z, WORLD_SURFACE_WG, ...)}. */
+        int surfaceOccupiedY(int blockX, int blockZ) {
+            return topBlockY[index(blockX, blockZ)];
+        }
+
+        private int index(int blockX, int blockZ) {
+            return (blockX - minX) * sizeZ + (blockZ - minZ);
+        }
+    }
+
+    static TerrainPatch sampleTerrainPatch(BiomeContext ctx, int minX, int minZ, int maxX, int maxZ) {
+        int sizeX = maxX - minX + 1;
+        int sizeZ = maxZ - minZ + 1;
+        int[] topSolid = new int[sizeX * sizeZ];
+        int[] topBlock = new int[sizeX * sizeZ];
+        NoiseBasedChunkGenerator gen = ctx.generator();
+        NoiseGeneratorSettings settings = gen.generatorSettings().value();
+        NoiseSettings noiseSettings = settings.noiseSettings().clampToHeightAccessor(ctx.heightAcc());
+        if (noiseSettings.height() <= 0) {
+            int empty = noiseSettings.minY() - 1;
+            java.util.Arrays.fill(topSolid, empty);
+            java.util.Arrays.fill(topBlock, empty);
+            return new TerrainPatch(minX, minZ, sizeZ, topSolid, topBlock);
+        }
+        DensityVolume volume = new DensityVolume(sizeX, noiseSettings.height(), sizeZ, minX, noiseSettings.minY(), minZ);
+        try (NoiseChunk noiseChunk = new NoiseChunk(
+                ctx.randomState(), volume, ContextMap.EMPTY, settings.noiseRouter().finalDensity(),
+                settings.aquifers().orElse(null), globalFluidPicker(settings)
+        )) {
+            for (int x = 0; x < sizeX; x++) {
+                for (int z = 0; z < sizeZ; z++) {
+                    NoiseColumn column = noiseChunk.prepareColumn(x, z);
+                    topSolid[x * sizeZ + z] = column.findTopSolidBlockY();
+                    topBlock[x * sizeZ + z] = column.topBlockY();
+                }
+            }
+        }
+        return new TerrainPatch(minX, minZ, sizeZ, topSolid, topBlock);
+    }
+
+    /** Mirrors the private {@code NoiseBasedChunkGenerator.createFluidPicker}. */
+    private static Aquifer.FluidPicker globalFluidPicker(NoiseGeneratorSettings settings) {
+        Aquifer.FluidStatus lavaStatus = new Aquifer.FluidStatus(-54, Blocks.LAVA.defaultBlockState());
+        int seaLevel = settings.seaLevel();
+        Aquifer.FluidStatus seaStatus = new Aquifer.FluidStatus(seaLevel, settings.defaultFluid());
+        Aquifer.FluidStatus emptyStatus = new Aquifer.FluidStatus(DimensionType.MIN_Y * 2, Blocks.AIR.defaultBlockState());
+        return (x, y, z) -> {
+            if (SharedConstants.DEBUG_DISABLE_FLUID_GENERATION) {
+                return emptyStatus;
+            }
+            return y < Math.min(-54, seaLevel) ? lavaStatus : seaStatus;
+        };
     }
 
     /**

@@ -329,20 +329,26 @@ final class SurfaceAndOceanLocators {
                         ? gen.getFirstFreeHeight(originX, originZ, Heightmap.Types.WORLD_SURFACE_WG, ha, rs)
                         : ExactStructureHelper.getOceanFloorOccupiedY(ctx, originX, originZ) + 1;
             } else if (isBeached) {
+                ExactStructureHelper.TerrainPatch patch = ExactStructureHelper.sampleTerrainPatch(
+                        ctx, originX, originZ, originX + size.getX() - 1, originZ + size.getZ() - 1
+                );
                 int minH = Integer.MAX_VALUE;
                 for (int dx = 0; dx < size.getX(); dx++) {
                     for (int dz = 0; dz < size.getZ(); dz++) {
-                        int h = gen.getFirstFreeHeight(originX + dx, originZ + dz, Heightmap.Types.WORLD_SURFACE_WG, ha, rs);
+                        int h = patch.surfaceOccupiedY(originX + dx, originZ + dz) + 1;
                         if (h < minH) minH = h;
                     }
                 }
                 // Decoration subtracts 0..2 via WorldgenRandom#nextInt(3); keeping offset 0 ensures the pin stays atop the hull.
                 baseY = minH - size.getY() / 2;
             } else {
+                ExactStructureHelper.TerrainPatch patch = ExactStructureHelper.sampleTerrainPatch(
+                        ctx, originX, originZ, originX + size.getX() - 1, originZ + size.getZ() - 1
+                );
                 long sumH = 0;
                 for (int dx = 0; dx < size.getX(); dx++) {
                     for (int dz = 0; dz < size.getZ(); dz++) {
-                        sumH += ExactStructureHelper.getOceanFloorOccupiedY(ctx, originX + dx, originZ + dz) + 1;
+                        sumH += patch.oceanFloorOccupiedY(originX + dx, originZ + dz) + 1;
                     }
                 }
                 baseY = (int) (sumH / count);
@@ -399,14 +405,21 @@ final class SurfaceAndOceanLocators {
 
         int originX = chunkX << 4;
         int originZ = chunkZ << 4;
-        int startY = ExactStructureHelper.getOceanFloorOccupiedY(ctx, originX, originZ) + 1;
         Vec3i size = template.getSize();
-
-        BlockPos pos1 = new BlockPos(originX, startY, originZ);
-        BlockPos pos2 = StructureTemplate.transform(
+        BlockPos footprintEnd = StructureTemplate.transform(
                 new BlockPos(Math.max(0, size.getX() - 1), 0, Math.max(0, size.getZ() - 1)),
                 Mirror.NONE, rotation, BlockPos.ZERO
-        ).offset(pos1);
+        );
+        // The footprint rectangle always contains the origin column used for startY.
+        ExactStructureHelper.TerrainPatch patch = ExactStructureHelper.sampleTerrainPatch(
+                ctx,
+                originX + Math.min(0, footprintEnd.getX()), originZ + Math.min(0, footprintEnd.getZ()),
+                originX + Math.max(0, footprintEnd.getX()), originZ + Math.max(0, footprintEnd.getZ())
+        );
+        int startY = patch.oceanFloorOccupiedY(originX, originZ) + 1;
+
+        BlockPos pos1 = new BlockPos(originX, startY, originZ);
+        BlockPos pos2 = footprintEnd.offset(pos1);
 
         int baseY = startY;
         int minFloor = 512;
@@ -419,7 +432,7 @@ final class SurfaceAndOceanLocators {
         int maxZ = Math.max(pos1.getZ(), pos2.getZ());
         for (int bx = minX; bx <= maxX; bx++) {
             for (int bz = minZ; bz <= maxZ; bz++) {
-                int floorY = ExactStructureHelper.getOceanFloorOccupiedY(ctx, bx, bz);
+                int floorY = patch.oceanFloorOccupiedY(bx, bz);
                 int clampedY = Math.min(refFloor, Math.max(minFloorBound, floorY));
                 if (clampedY < minFloor) minFloor = clampedY;
                 if (clampedY < refFloor - 2) deepCount++;

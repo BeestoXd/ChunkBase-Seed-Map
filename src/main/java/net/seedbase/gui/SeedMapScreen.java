@@ -767,9 +767,9 @@ public class SeedMapScreen extends Screen {
             case DUNGEON, IRON_VEIN, COPPER_VEIN, ICE_CREVASSE -> MICRO_FEATURE_MAX_CHUNKS;
             case AMETHYST_GEODE, FOSSIL, NETHER_FOSSIL,
                  CAVE, RAVINE, LAVA_POOL, ICE_CAVES -> DENSE_FEATURE_MAX_CHUNKS;
-            // Shipwrecks, ocean ruins and desert wells cost far more per chunk than other structures, and
-            // mineshafts are too numerous for a 50 km view, so these stop at a 14 km view.
-            case SHIPWRECK, OCEAN_RUIN, DESERT_WELL, MINESHAFT -> REGIONAL_FEATURE_MAX_CHUNKS;
+            // Desert wells cost far more per chunk than other structures, and mineshafts are too
+            // numerous for a 50 km view, so these stop at a 14 km view.
+            case DESERT_WELL, MINESHAFT -> REGIONAL_FEATURE_MAX_CHUNKS;
             default -> WIDE_FEATURE_MAX_CHUNKS;
         };
     }
