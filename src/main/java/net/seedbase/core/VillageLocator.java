@@ -66,6 +66,37 @@ public final class VillageLocator {
 
     private VillageLocator() {}
 
+    /** Name prefix of abandoned (zombie) villages, as in "Zombie Plains Village". */
+    public static final String ZOMBIE_PREFIX = "Zombie ";
+    public static final Identifier ZOMBIE_ICON = iconId("village-zombie-icon.png");
+
+    static boolean isZombieStart(String startTemplate) {
+        return startTemplate != null && startTemplate.contains("/zombie/");
+    }
+
+    /** True for a village name the locator gave to an abandoned (zombie) village. */
+    public static boolean isZombieVillageName(String name) {
+        return name != null && name.toLowerCase(Locale.ROOT).startsWith(ZOMBIE_PREFIX.toLowerCase(Locale.ROOT));
+    }
+
+    /** The biome kinds of village the locator tells apart, in display order: keyword and name. */
+    public static List<String[]> variantNames() {
+        List<String[]> out = new java.util.ArrayList<>();
+        for (VillageVariant v : List.of(PLAINS, DESERT, SAVANNA, SNOWY, TAIGA, SWAMP, JUNGLE)) {
+            out.add(new String[]{v.keyword(), v.displayName()});
+        }
+        return out;
+    }
+
+    /** Icon of a village kind by keyword ("plains", ... or "zombie"). */
+    public static Identifier variantIcon(String keyword) {
+        if ("zombie".equals(keyword)) return ZOMBIE_ICON;
+        for (VillageVariant v : VARIANTS_MATCH_ORDER) {
+            if (v.keyword().equals(keyword)) return v.icon();
+        }
+        return StructureType.VILLAGE.getIconTexture();
+    }
+
     static Optional<StructureCalculator.StructureLocation> locateInChunk(
             long worldSeed, StructureSet villageSet, int chunkX, int chunkZ
     ) {
@@ -87,11 +118,14 @@ public final class VillageLocator {
                 }
         ).map(match -> {
             VillageVariant info = VARIANTS_BY_KEY.get(match.variantKey());
+            // Abandoned villages start from a zombie town centre of the same pool, picked by the same weighted roll.
+            boolean zombie = isZombieStart(match.startTemplate());
             return new StructureCalculator.StructureLocation(
                     StructureType.VILLAGE,
                     match.blockX(), match.blockY(), match.blockZ(),
                     chunkX, chunkZ,
-                    info.displayName(), info.icon()
+                    zombie ? ZOMBIE_PREFIX + info.displayName() : info.displayName(),
+                    zombie ? ZOMBIE_ICON : info.icon()
             );
         });
 
@@ -108,6 +142,9 @@ public final class VillageLocator {
             return StructureType.VILLAGE.getIconTexture();
         }
         String lower = name.toLowerCase(Locale.ROOT);
+        if (isZombieVillageName(name)) {
+            return ZOMBIE_ICON;
+        }
         for (VillageVariant variant : VARIANTS_MATCH_ORDER) {
             if (lower.contains(variant.keyword()) || variant.allowsBiome(lower)) {
                 return variant.icon();

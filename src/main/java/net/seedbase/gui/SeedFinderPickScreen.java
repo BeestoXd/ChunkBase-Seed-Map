@@ -2,71 +2,153 @@ package net.seedbase.gui;
 
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
 
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
-import java.util.function.IntConsumer;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.Set;
+import java.util.function.Consumer;
 
-/** A page of buttons to pick one structure or biome for a seed finder condition. */
+/**
+ * Picks the structure or biome of a seed finder condition from a searchable list with icons. A structure that
+ * comes in kinds is a group that opens like a dropdown, listing "any" first and then each kind (#64).
+ */
 final class SeedFinderPickScreen extends Screen {
+    /** A row: a leaf carries the value it picks; a group carries its children and no value. */
+    record Option(String label, Identifier icon, Object value, List<Option> children) {
+        static Option leaf(String label, Identifier icon, Object value) {
+            return new Option(label, icon, value, List.of());
+        }
+
+        static Option group(String label, Identifier icon, List<Option> children) {
+            return new Option(label, icon, null, List.copyOf(children));
+        }
+
+        boolean isGroup() {
+            return !children.isEmpty();
+        }
+    }
+
+    private record Row(Option option, int depth) {}
+
     private static final int HEADER_HEIGHT = 36;
-    private static final int BUTTON_W = 140;
-    private static final int BUTTON_H = 20;
-    private static final int GAP = 4;
+    private static final int ROW_H = 20;
+    private static final int ICON = 16;
 
     private final Screen parent;
-    private final List<String> labels;
-    private final IntConsumer onPick;
-    private int page = 0;
+    private final List<Option> options;
+    private final Object current;
+    private final Consumer<Object> onPick;
+    private final Set<String> expanded = new HashSet<>();
+    private EditBox search;
+    private String query = "";
+    private double scroll = 0;
 
-    SeedFinderPickScreen(Screen parent, String title, List<String> labels, IntConsumer onPick) {
+    SeedFinderPickScreen(Screen parent, String title, List<Option> options, Object current, Consumer<Object> onPick) {
         super(Component.literal(title));
         this.parent = parent;
-        this.labels = labels;
+        this.options = options;
+        this.current = current;
         this.onPick = onPick;
-    }
-
-    private int columns() {
-        return Math.max(1, (width - 24 + GAP) / (BUTTON_W + GAP));
-    }
-
-    private int rowsPerPage() {
-        return Math.max(1, (height - HEADER_HEIGHT - 40) / (BUTTON_H + GAP));
+        // Open the group holding the current pick, like a dropdown showing what is selected.
+        for (Option o : options) {
+            for (Option c : o.children()) {
+                if (Objects.equals(c.value(), current)) expanded.add(o.label());
+            }
+        }
     }
 
     @Override
     protected void init() {
         addRenderableWidget(Button.builder(Component.literal("Back"), b -> onClose()).bounds(12, 8, 56, 20).build());
-        int cols = columns();
-        int perPage = cols * rowsPerPage();
-        int pages = Math.max(1, (labels.size() + perPage - 1) / perPage);
-        page = Math.min(page, pages - 1);
-        int gridW = cols * BUTTON_W + (cols - 1) * GAP;
-        int x0 = (width - gridW) / 2;
-        int from = page * perPage;
-        for (int i = from; i < Math.min(labels.size(), from + perPage); i++) {
-            final int index = i;
-            int col = (i - from) % cols, row = (i - from) / cols;
-            addRenderableWidget(Button.builder(Component.literal(labels.get(i)), b -> {
-                onPick.accept(index);
-                onClose();
-            }).bounds(x0 + col * (BUTTON_W + GAP), HEADER_HEIGHT + 8 + row * (BUTTON_H + GAP), BUTTON_W, BUTTON_H).build());
+        int searchX = Math.min(width - 12 - 160, Math.max(78 + font.width("§l" + getTitle().getString()) + 12, width / 2 - 80));
+        search = new EditBox(font, searchX, 8, Math.max(80, width - 12 - searchX), 20, Component.literal("Search"));
+        search.setHint(Component.literal("Search..."));
+        search.setValue(query);
+        search.setResponder(value -> {
+            query = value;
+            scroll = 0;
+        });
+        addRenderableWidget(search);
+        setInitialFocus(search);
+    }
+
+    private List<Row> rows() {
+        String q = query.trim().toLowerCase(Locale.ROOT);
+        List<Row> out = new ArrayList<>();
+        for (Option o : options) {
+            boolean selfMatch = q.isEmpty() || o.label().toLowerCase(Locale.ROOT).contains(q);
+            if (!o.isGroup()) {
+                if (selfMatch) out.add(new Row(o, 0));
+                continue;
+            }
+            List<Option> kids = new ArrayList<>();
+            for (Option c : o.children()) {
+                if (selfMatch || c.label().toLowerCase(Locale.ROOT).contains(q)) kids.add(c);
+            }
+            if (kids.isEmpty()) continue;
+            out.add(new Row(o, 0));
+            // While searching, groups with a matching kind open by themselves.
+            if (expanded.contains(o.label()) || !q.isEmpty()) {
+                for (Option c : kids) out.add(new Row(c, 1));
+            }
         }
-        if (pages > 1) {
-            Button prev = Button.builder(Component.literal("< Prev"), b -> {
-                page--;
-                rebuildWidgets();
-            }).bounds(width / 2 - 64, height - 28, 60, 20).build();
-            Button next = Button.builder(Component.literal("Next >"), b -> {
-                page++;
-                rebuildWidgets();
-            }).bounds(width / 2 + 4, height - 28, 60, 20).build();
-            prev.active = page > 0;
-            next.active = page < pages - 1;
-            addRenderableWidget(prev);
-            addRenderableWidget(next);
+        return out;
+    }
+
+    private int listLeft() {
+        return Math.max(12, (width - listWidth()) / 2);
+    }
+
+    private int listWidth() {
+        return Math.min(320, width - 24);
+    }
+
+    private int listTop() {
+        return HEADER_HEIGHT + 6;
+    }
+
+    private int listBottom() {
+        return height - 8;
+    }
+
+    private double maxScroll(int rowCount) {
+        return Math.max(0, rowCount * ROW_H - (listBottom() - listTop()));
+    }
+
+    private Row rowAt(double mouseX, double mouseY, List<Row> rows) {
+        if (mouseX < listLeft() || mouseX > listLeft() + listWidth() || mouseY < listTop() || mouseY >= listBottom()) return null;
+        int index = (int) Math.floor((mouseY - listTop() + scroll) / ROW_H);
+        return index >= 0 && index < rows.size() ? rows.get(index) : null;
+    }
+
+    @Override
+    public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        if (super.mouseClicked(event, doubleClick)) return true;
+        Row row = rowAt(event.x(), event.y(), rows());
+        if (row == null) return false;
+        Option o = row.option();
+        if (o.isGroup()) {
+            if (!expanded.remove(o.label())) expanded.add(o.label());
+            scroll = Math.min(scroll, maxScroll(rows().size()));
+        } else {
+            onPick.accept(o.value());
+            onClose();
         }
+        return true;
+    }
+
+    @Override
+    public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+        scroll = Math.max(0, Math.min(maxScroll(rows().size()), scroll - scrollY * ROW_H * 2));
+        return true;
     }
 
     @Override
@@ -76,10 +158,53 @@ final class SeedFinderPickScreen extends Screen {
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor context) {
+        int mouseX = context.mouseX();
+        int mouseY = context.mouseY();
         context.fill(0, 0, width, height, 0xFF14171C);
         context.fill(0, 0, width, HEADER_HEIGHT, 0xFF181B20);
         context.fill(0, HEADER_HEIGHT - 1, width, HEADER_HEIGHT, 0xFF64748B);
         context.text(font, Component.literal("§l" + getTitle().getString()), 78, 14, 0xFFF1F5F9, true);
+
+        List<Row> rows = rows();
+        scroll = Math.min(scroll, maxScroll(rows.size()));
+        int left = listLeft(), w = listWidth(), top = listTop(), bottom = listBottom();
+        context.fill(left - 2, top - 2, left + w + 2, bottom + 2, 0xFF1D232C);
+        if (rows.isEmpty()) {
+            context.text(font, Component.literal("Nothing matches \"" + query + "\""), left + 8, top + 8, 0xFF94A3B8, true);
+        }
+        Row hovered = rowAt(mouseX, mouseY, rows);
+        context.enableScissor(left, top, left + w, bottom);
+        for (int i = 0; i < rows.size(); i++) {
+            int y = top + i * ROW_H - (int) Math.round(scroll);
+            if (y + ROW_H < top || y > bottom) continue;
+            Row row = rows.get(i);
+            Option o = row.option();
+            boolean selected = !o.isGroup() && Objects.equals(o.value(), current);
+            if (selected) {
+                context.fill(left, y, left + w, y + ROW_H, 0xFF2B3A4F);
+            } else if (row == hovered) {
+                context.fill(left, y, left + w, y + ROW_H, 0xFF252D38);
+            }
+            int x = left + 6 + row.depth() * 16;
+            if (o.icon() != null) {
+                StructureIconRenderer.renderIcon(context, o.icon(), x, y + (ROW_H - ICON) / 2, ICON, ICON, false);
+            }
+            context.text(font, Component.literal(o.label()), x + ICON + 6, y + 6, o.isGroup() ? 0xFFF1F5F9 : 0xFFCBD5E1, true);
+            if (o.isGroup()) {
+                boolean open = expanded.contains(o.label()) || !query.isBlank();
+                context.text(font, Component.literal(open ? "▲" : "▼"), left + w - 14, y + 6, 0xFF94A3B8, true);
+            } else if (selected) {
+                context.text(font, Component.literal("§a✔"), left + w - 14, y + 6, 0xFF22C55E, true);
+            }
+        }
+        context.disableScissor();
+        double max = maxScroll(rows.size());
+        if (max > 0) {
+            int trackH = bottom - top;
+            int thumbH = Math.max(16, (int) (trackH * (trackH / (double) (rows.size() * ROW_H))));
+            int thumbY = top + (int) ((trackH - thumbH) * (scroll / max));
+            context.fill(left + w + 4, thumbY, left + w + 7, thumbY + thumbH, 0xFF64748B);
+        }
         super.extractRenderState(context);
     }
 }
