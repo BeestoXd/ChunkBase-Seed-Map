@@ -3,6 +3,7 @@ package net.seedbase.command;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
+import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
@@ -14,8 +15,60 @@ import net.seedbase.core.StructureCalculator.StructureLocation;
 import net.seedbase.core.StructureType;
 import net.seedbase.gui.SeedMapScreen;
 
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+
 public final class SeedBaseCommand {
+    private static final ExecutorService LOCATE_WORKER = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "SeedBase-LocateWorker");
+        t.setDaemon(true);
+        return t;
+    });
+    private static final AtomicBoolean LOCATE_RUNNING = new AtomicBoolean(false);
+
     private SeedBaseCommand() {}
+
+    /** Runs on the client thread once a background {@code /seedbase locate} search is done. */
+    private static void reportLocate(Minecraft client, FabricClientCommandSource source, long seed, StructureType type,
+                                     int originX, int originZ, StructureLocation loc, Throwable error) {
+        if (client.player == null) {
+            return;
+        }
+        if (SeedManager.getInstance().getActiveSeed() != seed) {
+            source.sendFeedback(Component.literal("§e[SeedBase] The seed changed during the search, so the " + type.getDisplayName() + " result was discarded."));
+            return;
+        }
+        if (error != null) {
+            source.sendError(Component.literal("§c[SeedBase] Could not search for " + type.getDisplayName() + ": " + error));
+            return;
+        }
+        if (loc == null) {
+            source.sendFeedback(Component.literal("§e[SeedBase] No " + type.getDisplayName() + " found within 8000 blocks radius."));
+            return;
+        }
+        long dist = loc.horizontalDistanceTo(originX, originZ);
+
+        int tpY = loc.blockY();
+        if (loc.type() == StructureType.END_CITY) {
+            tpY = loc.displayName().toLowerCase(java.util.Locale.ROOT).contains("with ship")
+                    ? (loc.blockY() - 1)
+                    : (loc.blockY() + 1);
+        }
+        int finalTpY = tpY;
+        MutableComponent msg = Component.literal("§6[SeedBase] §fNearest " + loc.displayName() + ": §b[" + loc.blockX() + ", " + loc.blockY() + ", " + loc.blockZ() + "] §7(" + dist + " blocks)");
+        MutableComponent tpBtn = Component.literal(" §a§l[CLICK TO TELEPORT]")
+                .withStyle(style -> style
+                        .withClickEvent(new ClickEvent.SuggestCommand(String.format("/tp @s %d %d %d", loc.blockX(), finalTpY, loc.blockZ())))
+                        .withHoverEvent(new HoverEvent.ShowText(Component.literal("§7Click to paste teleport command into chat."))));
+        msg.append(tpBtn);
+        source.sendFeedback(msg);
+
+        net.seedbase.waypoint.WaypointManager.getInstance().setWaypoint(
+                type, loc.displayName(), loc.blockX(), loc.blockY(), loc.blockZ(), type.getDimension()
+        );
+        source.sendFeedback(Component.literal("§a[SeedBase] In-world waypoint marker set to " + loc.displayName() + "!"));
+    }
 
     public static void register() {
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> {
@@ -158,32 +211,27 @@ public final class SeedBaseCommand {
                                 int originX = (client.player != null) ? client.player.getBlockX() : 0;
                                 int originZ = (client.player != null) ? client.player.getBlockZ() : 0;
 
-                                StructureLocation loc = StructureCalculator.findNearest(seed, type, originX, originZ, 8000);
-                                if (loc == null) {
-                                    ctx.getSource().sendFeedback(Component.literal("§e[SeedBase] No " + type.getDisplayName() + " found within 8000 blocks radius."));
-                                } else {
-                                    long dist = loc.horizontalDistanceTo(originX, originZ);
-
-                                    int tpY = loc.blockY();
-                                    if (loc.type() == StructureType.END_CITY) {
-                                        tpY = loc.displayName().toLowerCase(java.util.Locale.ROOT).contains("with ship")
-                                                ? (loc.blockY() - 1)
-                                                : (loc.blockY() + 1);
-                                    }
-                                    int finalTpY = tpY;
-                                    MutableComponent msg = Component.literal("§6[SeedBase] §fNearest " + loc.displayName() + ": §b[" + loc.blockX() + ", " + loc.blockY() + ", " + loc.blockZ() + "] §7(" + dist + " blocks)");
-                                    MutableComponent tpBtn = Component.literal(" §a§l[CLICK TO TELEPORT]")
-                                            .withStyle(style -> style
-                                                    .withClickEvent(new ClickEvent.SuggestCommand(String.format("/tp @s %d %d %d", loc.blockX(), finalTpY, loc.blockZ())))
-                                                    .withHoverEvent(new HoverEvent.ShowText(Component.literal("§7Click to paste teleport command into chat."))));
-                                    msg.append(tpBtn);
-                                    ctx.getSource().sendFeedback(msg);
-
-                                    net.seedbase.waypoint.WaypointManager.getInstance().setWaypoint(
-                                            type, loc.displayName(), loc.blockX(), loc.blockY(), loc.blockZ(), type.getDimension()
-                                    );
-                                    ctx.getSource().sendFeedback(Component.literal("§a[SeedBase] In-world waypoint marker set to " + loc.displayName() + "!"));
+                                if (!LOCATE_RUNNING.compareAndSet(false, true)) {
+                                    ctx.getSource().sendError(Component.literal("§c[SeedBase] Already searching for a structure. Wait for it to finish first."));
+                                    return 0;
                                 }
+                                FabricClientCommandSource source = ctx.getSource();
+                                source.sendFeedback(Component.literal("§7[SeedBase] Searching for the nearest " + type.getDisplayName() + "..."));
+                                // Client commands run on the render thread; some searches take seconds to a minute (#46).
+                                LOCATE_WORKER.execute(() -> {
+                                    StructureLocation found = null;
+                                    Throwable failure = null;
+                                    try {
+                                        found = StructureCalculator.findNearest(seed, type, originX, originZ, 8000);
+                                    } catch (Throwable t) {
+                                        failure = t;
+                                    } finally {
+                                        LOCATE_RUNNING.set(false);
+                                    }
+                                    StructureLocation loc = found;
+                                    Throwable error = failure;
+                                    client.execute(() -> reportLocate(client, source, seed, type, originX, originZ, loc, error));
+                                });
                                 return 1;
                             })
                         )
