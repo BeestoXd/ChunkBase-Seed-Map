@@ -254,6 +254,11 @@ public class WaypointHudRenderer implements HudElement {
             icon = net.seedbase.core.VillageLocator.getIconForVillageName(name);
         } else if (renderType == StructureType.END_CITY) {
             icon = net.seedbase.core.EndCityLocator.getIconForEndCityName(name);
+        } else if (renderType == StructureType.BIOME) {
+            var biome = net.seedbase.core.BiomeLocator.byDisplayName(name);
+            if (biome.isPresent()) {
+                icon = biome.get().icon();
+            }
         }
 
         StructureIconRenderer.renderIcon(context, icon, iconX, iconY, iconSize, iconSize, false);

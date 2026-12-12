@@ -8,6 +8,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import net.seedbase.config.CompletedManager;
+import net.seedbase.core.BiomeLocator;
 import net.seedbase.core.SeedManager;
 import net.seedbase.core.SlimeChunkCalculator;
 import net.seedbase.core.StructureCalculator;
@@ -40,6 +41,10 @@ public class SeedMapScreen extends Screen {
     private boolean showSlimeChunks = true;
 
     private final EnumSet<StructureType> enabledStructures = EnumSet.noneOf(StructureType.class);
+    /** Biomes picked in the drawer's Biome dropdown (ids without namespace), across all dimensions. */
+    private final java.util.LinkedHashSet<String> enabledBiomes = new java.util.LinkedHashSet<>();
+    private boolean structuresExpanded = true;
+    private boolean biomesExpanded = true;
     private Button featuresButton;
     private Button untrackButton;
     private Button scannedSeedsButton;
@@ -122,6 +127,15 @@ public class SeedMapScreen extends Screen {
         return t;
     });
     private static volatile StructureQuery targetStructureQuery = null;
+    private static final ExecutorService BIOME_LOCATE_WORKER = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "SeedBase-BiomeLocate");
+        t.setDaemon(true);
+        return t;
+    });
+    private static final AtomicBoolean BIOME_LOCATE_RUNNING = new AtomicBoolean(false);
+    /** One pin per biome picked in the Biome dropdown, at what /locate biome prints from {@link #biomeLocateOrigin}. */
+    private volatile List<StructureLocation> biomePins = Collections.emptyList();
+    private volatile String biomePinsKey = null;
 
     private static final int DRAWER_WIDTH = 340;
 
@@ -147,6 +161,10 @@ public class SeedMapScreen extends Screen {
             }
             enabledStructures.clear();
             enabledStructures.addAll(net.seedbase.config.SeedConfigManager.getEnabledStructures());
+            enabledBiomes.clear();
+            for (String id : net.seedbase.config.SeedConfigManager.getEnabledBiomes()) {
+                if (BiomeLocator.byId(id).isPresent()) enabledBiomes.add(id);
+            }
             showSlimeChunks = enabledStructures.contains(StructureType.SLIME_CHUNK);
         }
 
@@ -159,7 +177,7 @@ public class SeedMapScreen extends Screen {
         int topY = 8;
         int btnHeight = 20;
 
-        featuresButton = Button.builder(Component.literal("Features (" + enabledStructures.size() + ")"), btn -> {
+        featuresButton = Button.builder(Component.literal("Features (" + featureCount() + ")"), btn -> {
             this.filterDrawerOpen = !this.filterDrawerOpen;
         }).bounds(10, topY, 100, btnHeight).build();
         addRenderableWidget(featuresButton);
@@ -343,9 +361,14 @@ public class SeedMapScreen extends Screen {
 
     private void saveFeatures() {
         net.seedbase.config.SeedConfigManager.saveEnabledStructures(enabledStructures);
+        net.seedbase.config.SeedConfigManager.saveEnabledBiomes(enabledBiomes);
         if (featuresButton != null) {
-            featuresButton.setMessage(Component.literal("Features (" + enabledStructures.size() + ")"));
+            featuresButton.setMessage(Component.literal("Features (" + featureCount() + ")"));
         }
+    }
+
+    private int featureCount() {
+        return enabledStructures.size() + enabledBiomes.size();
     }
 
     @Override
@@ -362,6 +385,7 @@ public class SeedMapScreen extends Screen {
             renderSlimeChunks(context, seed);
         }
 
+        updateBiomePins(seed);
         renderStructures(context, mouseX, mouseY, seed);
         renderPlayerMarker(context, mouseX, mouseY);
 
@@ -435,6 +459,70 @@ public class SeedMapScreen extends Screen {
                 }
             }
         }
+    }
+
+    /**
+     * Where {@code /locate biome} would start from: the player's block when the map shows the player's
+     * dimension, otherwise the map centre at Y 64.
+     */
+    private net.minecraft.core.BlockPos biomeLocateOrigin() {
+        Minecraft client = Minecraft.getInstance();
+        if (client.player != null && playerDimension(client) == currentDimension) {
+            return net.minecraft.core.BlockPos.containing(client.player.position());
+        }
+        return new net.minecraft.core.BlockPos((int) Math.floor(centerX), 64, (int) Math.floor(centerZ));
+    }
+
+    private static StructureType.Dimension playerDimension(Minecraft client) {
+        return switch (client.player.level().dimension().identifier().getPath()) {
+            case "the_nether" -> StructureType.Dimension.NETHER;
+            case "the_end" -> StructureType.Dimension.END;
+            default -> StructureType.Dimension.OVERWORLD;
+        };
+    }
+
+    /** Recomputes the biome pins off the render thread whenever seed, dimension, picked biomes or origin change. */
+    private void updateBiomePins(long seed) {
+        List<BiomeLocator.BiomeEntry> wanted = new ArrayList<>();
+        for (BiomeLocator.BiomeEntry b : BiomeLocator.biomes(currentDimension)) {
+            if (enabledBiomes.contains(b.id())) wanted.add(b);
+        }
+        if (seed == 0L || wanted.isEmpty()) {
+            biomePins = Collections.emptyList();
+            biomePinsKey = null;
+            return;
+        }
+        net.minecraft.core.BlockPos origin = biomeLocateOrigin();
+        StringBuilder key = new StringBuilder().append(seed).append('|').append(currentDimension).append('|').append(origin.asLong());
+        for (BiomeLocator.BiomeEntry b : wanted) key.append('|').append(b.id());
+        String newKey = key.toString();
+        if (newKey.equals(biomePinsKey) || !BIOME_LOCATE_RUNNING.compareAndSet(false, true)) {
+            return;
+        }
+        biomePinsKey = newKey;
+        BIOME_LOCATE_WORKER.execute(() -> {
+            try {
+                List<StructureLocation> pins = new ArrayList<>(wanted.size());
+                for (BiomeLocator.BiomeEntry b : wanted) {
+                    if (!newKey.equals(biomePinsKey)) return;
+                    BiomeLocator.locate(seed, b, origin).ifPresent(p -> pins.add(new StructureLocation(
+                            StructureType.BIOME, p.getX(), p.getY(), p.getZ(), p.getX() >> 4, p.getZ() >> 4,
+                            b.displayName(), b.icon())));
+                }
+                if (newKey.equals(biomePinsKey)) {
+                    biomePins = List.copyOf(pins);
+                }
+            } catch (Throwable t) {
+                biomePinsKey = null;
+            } finally {
+                BIOME_LOCATE_RUNNING.set(false);
+            }
+        });
+    }
+
+    /** Biome pins are BIOME locations that carry their own biome icon; the plain BIOME toggle only tints the map. */
+    private static boolean isBiomePin(StructureLocation loc) {
+        return loc.type() == StructureType.BIOME && loc.customIcon() != null;
     }
 
     private void renderStructures(GuiGraphicsExtractor context, int mouseX, int mouseY, long seed) {
@@ -550,7 +638,14 @@ public class SeedMapScreen extends Screen {
      * stay the visible icon of their group.
      */
     private List<MapMarker> buildVisibleMarkers(long seed, long chunkArea) {
+        List<StructureLocation> pins = biomePins;
         List<StructureLocation> source = cachedStructures;
+        if (!pins.isEmpty()) {
+            List<StructureLocation> both = new ArrayList<>(source.size() + pins.size());
+            both.addAll(source);
+            both.addAll(pins);
+            source = both;
+        }
         if (source.isEmpty()) {
             return Collections.emptyList();
         }
@@ -570,7 +665,7 @@ public class SeedMapScreen extends Screen {
         int firstNormal = 0;
         for (int pass = 0; pass < 3; pass++) {
             for (StructureLocation loc : source) {
-                if (!enabledStructures.contains(loc.type()) || isHiddenAtZoom(loc.type(), chunkArea)) continue;
+                if (!isBiomePin(loc) && (!enabledStructures.contains(loc.type()) || isHiddenAtZoom(loc.type(), chunkArea))) continue;
                 int screenX = (int) Math.round(halfW + (loc.blockX() - centerX) * zoom);
                 int screenY = (int) Math.round(halfH + (loc.blockZ() - centerZ) * zoom);
                 if (screenX < -10 || screenX > width + 10 || screenY < -10 || screenY > height + 10) continue;
@@ -766,7 +861,7 @@ public class SeedMapScreen extends Screen {
             case SLIME_CHUNK -> 32_768L;
             case DUNGEON, IRON_VEIN, COPPER_VEIN, ICE_CREVASSE -> MICRO_FEATURE_MAX_CHUNKS;
             case AMETHYST_GEODE, FOSSIL, NETHER_FOSSIL,
-                 CAVE, RAVINE, LAVA_POOL, ICE_CAVES -> DENSE_FEATURE_MAX_CHUNKS;
+                 CAVE, RAVINE, LAVA_POOL -> DENSE_FEATURE_MAX_CHUNKS;
             // Desert wells cost far more per chunk than other structures, and mineshafts are too
             // numerous for a 50 km view, so these stop at a 14 km view.
             case DESERT_WELL, MINESHAFT -> REGIONAL_FEATURE_MAX_CHUNKS;
@@ -945,68 +1040,115 @@ public class SeedMapScreen extends Screen {
         context.enableScissor(0, drawerTop + 28, DRAWER_WIDTH, drawerBottom);
 
         drawerScrollY = Math.max(0, Math.min(drawerScrollY, computeMaxDrawerScroll()));
-        int currentY = drawerTop + 34 - drawerScrollY;
-
-        for (StructureType.Category category : StructureType.Category.values()) {
-            context.text(font, Component.literal("§b§l" + category.getTitle()), 12, currentY, 0xFF90CAF9, true);
-            currentY += 16;
-
-            int col = 0;
-            for (StructureType type : StructureType.values()) {
-                if (type.getCategory() != category) continue;
-
-                int pillWidth = 100;
-                int pillHeight = 22;
-                int pillX = 10 + col * (pillWidth + 6);
-                int pillY = currentY;
-
-                boolean active = enabledStructures.contains(type);
-                boolean hovered = mouseX >= pillX && mouseX <= pillX + pillWidth && mouseY >= pillY && mouseY <= pillY + pillHeight;
-
-                int bgColor = active ? (hovered ? 0xFF2563EB : 0xFF1E3A8A) : (hovered ? 0xFF2D3748 : 0xFF1F2937);
-                int borderColor = active ? 0xFF60A5FA : 0xFF374151;
-                int textColor = active ? 0xFFFFFFFF : 0xFF9CA3AF;
-
-                drawBorderedBox(context, pillX, pillY, pillWidth, pillHeight, bgColor, borderColor);
-
-                StructureIconRenderer.renderIcon(context, type, pillX + 3, pillY + 3, 16, 16, false);
-
-                String name = type.getDisplayName();
-                if (font.width(name) > pillWidth - 26) {
-                    name = name.substring(0, Math.min(name.length(), 10)) + "..";
+        for (DrawerItem item : layoutDrawer(drawerTop + 34 - drawerScrollY)) {
+            boolean hovered = mouseY >= drawerTop + 28 && mouseY <= drawerBottom
+                    && mouseX >= item.x() && mouseX <= item.x() + item.w() && mouseY >= item.y() && mouseY <= item.y() + item.h();
+            switch (item.kind()) {
+                case DRAWER_HEADER_STRUCTURES, DRAWER_HEADER_BIOMES -> {
+                    boolean open = item.kind() == DRAWER_HEADER_STRUCTURES ? structuresExpanded : biomesExpanded;
+                    drawBorderedBox(context, item.x(), item.y(), item.w(), item.h(), hovered ? 0xFF2A3644 : 0xFF202A36, 0xFF3B4A5C);
+                    context.text(font, Component.literal((open ? "▼ " : "▶ ") + "§l" + item.label()), item.x() + 6, item.y() + 6, 0xFFE2EDF7, true);
                 }
-                context.text(font, Component.literal(name), pillX + 22, pillY + 7, textColor, true);
-
-                col++;
-                if (col >= 3) {
-                    col = 0;
-                    currentY += pillHeight + 5;
+                case DRAWER_CATEGORY -> context.text(font, Component.literal("§b§l" + item.label()), item.x(), item.y(), 0xFF90CAF9, true);
+                case DRAWER_NOTE -> context.text(font, Component.literal(item.label()), item.x(), item.y(), 0xFF8B98A8, false);
+                case DRAWER_STRUCTURE, DRAWER_BIOME -> {
+                    boolean active = item.kind() == DRAWER_STRUCTURE
+                            ? enabledStructures.contains(item.type())
+                            : enabledBiomes.contains(item.biome().id());
+                    int bgColor = active ? (hovered ? 0xFF2563EB : 0xFF1E3A8A) : (hovered ? 0xFF2D3748 : 0xFF1F2937);
+                    int borderColor = active ? 0xFF60A5FA : 0xFF374151;
+                    int textColor = active ? 0xFFFFFFFF : 0xFF9CA3AF;
+                    drawBorderedBox(context, item.x(), item.y(), item.w(), item.h(), bgColor, borderColor);
+                    if (item.kind() == DRAWER_STRUCTURE) {
+                        StructureIconRenderer.renderIcon(context, item.type(), item.x() + 3, item.y() + 3, 16, 16, false);
+                    } else {
+                        StructureIconRenderer.renderIcon(context, item.biome().icon(), item.x() + 3, item.y() + 3, 16, 16, false);
+                    }
+                    String name = item.label();
+                    if (font.width(name) > item.w() - 26) {
+                        name = name.substring(0, Math.min(name.length(), 10)) + "..";
+                    }
+                    context.text(font, Component.literal(name), item.x() + 22, item.y() + 7, textColor, true);
+                }
+                default -> {
                 }
             }
-
-            if (col != 0) {
-                currentY += 27;
-            }
-            currentY += 10;
         }
 
         context.disableScissor();
+    }
+
+    private static final int DRAWER_HEADER_STRUCTURES = 0;
+    private static final int DRAWER_HEADER_BIOMES = 1;
+    private static final int DRAWER_CATEGORY = 2;
+    private static final int DRAWER_STRUCTURE = 3;
+    private static final int DRAWER_BIOME = 4;
+    private static final int DRAWER_NOTE = 5;
+    private static final int PILL_WIDTH = 100;
+    private static final int PILL_HEIGHT = 22;
+
+    /** One thing in the Features drawer, at its on-screen position; rendering, clicks and scrolling share it. */
+    private record DrawerItem(int kind, int x, int y, int w, int h, String label,
+                              StructureType type, BiomeLocator.BiomeEntry biome) {}
+
+    /**
+     * Lays out the drawer below its title bar: a Structures dropdown with the structure and feature toggles,
+     * then a Biomes dropdown listing the biomes {@code /locate biome} can find in the dimension on screen.
+     */
+    private List<DrawerItem> layoutDrawer(int startY) {
+        List<DrawerItem> items = new ArrayList<>();
+        int y = startY;
+        items.add(new DrawerItem(DRAWER_HEADER_STRUCTURES, 10, y, 318, 20,
+                "Structures (" + enabledStructures.size() + " on)", null, null));
+        y += 26;
+        if (structuresExpanded) {
+            for (StructureType.Category category : StructureType.Category.values()) {
+                items.add(new DrawerItem(DRAWER_CATEGORY, 12, y, 300, 12, category.getTitle(), null, null));
+                y += 16;
+                int col = 0;
+                for (StructureType type : StructureType.values()) {
+                    if (type.getCategory() != category) continue;
+                    items.add(new DrawerItem(DRAWER_STRUCTURE, 10 + col * (PILL_WIDTH + 6), y, PILL_WIDTH, PILL_HEIGHT,
+                            type.getDisplayName(), type, null));
+                    if (++col >= 3) {
+                        col = 0;
+                        y += PILL_HEIGHT + 5;
+                    }
+                }
+                if (col != 0) y += PILL_HEIGHT + 5;
+                y += 10;
+            }
+        }
+        List<BiomeLocator.BiomeEntry> biomes = BiomeLocator.biomes(currentDimension);
+        int biomesOn = 0;
+        for (BiomeLocator.BiomeEntry b : biomes) if (enabledBiomes.contains(b.id())) biomesOn++;
+        items.add(new DrawerItem(DRAWER_HEADER_BIOMES, 10, y, 318, 20,
+                "Biomes: " + currentDimension.getDisplayName() + " (" + biomesOn + " on)", null, null));
+        y += 26;
+        if (biomesExpanded) {
+            items.add(new DrawerItem(DRAWER_NOTE, 12, y, 316, 10, "One pin per biome, where /locate biome points from you", null, null));
+            y += 16;
+            int col = 0;
+            for (BiomeLocator.BiomeEntry biome : biomes) {
+                items.add(new DrawerItem(DRAWER_BIOME, 10 + col * (PILL_WIDTH + 6), y, PILL_WIDTH, PILL_HEIGHT,
+                        biome.displayName(), null, biome));
+                if (++col >= 3) {
+                    col = 0;
+                    y += PILL_HEIGHT + 5;
+                }
+            }
+            if (col != 0) y += PILL_HEIGHT + 5;
+        }
+        items.add(new DrawerItem(-1, 0, y + 6, 0, 0, "", null, null));
+        return items;
     }
 
     private int computeMaxDrawerScroll() {
         int drawerTop = 37;
         int drawerBottom = height - 26;
         int visibleH = Math.max(0, drawerBottom - (drawerTop + 28));
-        int contentH = 6;
-        for (StructureType.Category category : StructureType.Category.values()) {
-            contentH += 16;
-            int count = 0;
-            for (StructureType type : StructureType.values()) {
-                if (type.getCategory() == category) count++;
-            }
-            int rows = (count + 2) / 3;
-            contentH += rows * 27 + 10;
-        }
+        List<DrawerItem> items = layoutDrawer(0);
+        int contentH = items.get(items.size() - 1).y() + 6;
         return Math.max(0, contentH - visibleH);
     }
 
@@ -1406,6 +1548,7 @@ public class SeedMapScreen extends Screen {
 
             if (mouseX >= 196 && mouseX <= 251 && mouseY >= drawerTop + 5 && mouseY <= drawerTop + 22) {
                 enabledStructures.clear();
+                enabledBiomes.clear();
                 showSlimeChunks = false;
                 invalidateStructureCache();
                 saveFeatures();
@@ -1424,19 +1567,18 @@ public class SeedMapScreen extends Screen {
                 return true;
             }
 
-            int currentY = drawerTop + 34 - drawerScrollY;
-            for (StructureType.Category category : StructureType.Category.values()) {
-                currentY += 16;
-                int col = 0;
-                for (StructureType type : StructureType.values()) {
-                    if (type.getCategory() != category) continue;
-
-                    int pillWidth = 100;
-                    int pillHeight = 22;
-                    int pillX = 10 + col * (pillWidth + 6);
-                    int pillY = currentY;
-
-                    if (mouseX >= pillX && mouseX <= pillX + pillWidth && mouseY >= pillY && mouseY <= pillY + pillHeight) {
+            if (mouseY < drawerTop + 28) {
+                return true;
+            }
+            for (DrawerItem item : layoutDrawer(drawerTop + 34 - drawerScrollY)) {
+                if (mouseX < item.x() || mouseX > item.x() + item.w() || mouseY < item.y() || mouseY > item.y() + item.h()) {
+                    continue;
+                }
+                switch (item.kind()) {
+                    case DRAWER_HEADER_STRUCTURES -> structuresExpanded = !structuresExpanded;
+                    case DRAWER_HEADER_BIOMES -> biomesExpanded = !biomesExpanded;
+                    case DRAWER_STRUCTURE -> {
+                        StructureType type = item.type();
                         if (enabledStructures.contains(type)) {
                             enabledStructures.remove(type);
                             if (type == StructureType.SLIME_CHUNK) showSlimeChunks = false;
@@ -1446,17 +1588,20 @@ public class SeedMapScreen extends Screen {
                         }
                         invalidateStructureCache();
                         saveFeatures();
-                        return true;
                     }
-
-                    col++;
-                    if (col >= 3) {
-                        col = 0;
-                        currentY += pillHeight + 5;
+                    case DRAWER_BIOME -> {
+                        String id = item.biome().id();
+                        if (!enabledBiomes.remove(id)) {
+                            enabledBiomes.add(id);
+                        }
+                        saveFeatures();
+                    }
+                    default -> {
+                        continue;
                     }
                 }
-                if (col != 0) currentY += 27;
-                currentY += 10;
+                drawerScrollY = Math.max(0, Math.min(drawerScrollY, computeMaxDrawerScroll()));
+                return true;
             }
             return true;
         }

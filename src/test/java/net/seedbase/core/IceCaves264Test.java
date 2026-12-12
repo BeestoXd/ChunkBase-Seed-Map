@@ -34,10 +34,9 @@ class IceCaves264Test {
 
     @Test
     void resolvesIdsAndAliases() {
-        assertEquals(StructureType.ICE_CAVES, StructureType.fromId("ice_caves"));
+        assertEquals(null, StructureType.fromId("ice_caves"), "Ice Caves is a biome now, picked from the Biome dropdown");
         assertEquals(StructureType.ICE_CREVASSE, StructureType.fromId("ice_crevasse"));
         assertEquals(StructureType.ICE_CREVASSE, StructureType.fromId("crevasse"));
-        assertEquals(StructureType.Dimension.OVERWORLD, StructureType.ICE_CAVES.getDimension());
         assertEquals(StructureType.Dimension.OVERWORLD, StructureType.ICE_CREVASSE.getDimension());
     }
 
@@ -52,7 +51,7 @@ class IceCaves264Test {
         List<StructureLocation> pins = IceCaveLocator.findIceCavesInRegion(SEED, -256, -136, -225, -105, () -> false);
         assertTrue(pins.size() >= 29, "the 29 inner cells of this region hold ice caves in the real 26.4 world, got " + pins.size());
         for (StructureLocation l : pins) {
-            assertEquals(StructureType.ICE_CAVES, l.type());
+            assertEquals(StructureType.BIOME, l.type());
             assertTrue(zoom.getBiome(new BlockPos(l.blockX(), l.blockY(), l.blockZ())).is(Biomes.ICE_CAVES),
                     "pin " + l.blockX() + "," + l.blockY() + "," + l.blockZ() + " is not in ice_caves");
         }
@@ -110,9 +109,10 @@ class IceCaves264Test {
 
     @Test
     void locateFindsTheNearestIceCavesAndCrevasse() {
-        StructureLocation caves = StructureCalculator.findNearest(SEED, StructureType.ICE_CAVES, 0, 0, 4096);
+        // Ice Caves is located like `/locate biome minecraft:ice_caves` from 0 64 0 on a vanilla 26.4 server.
+        BlockPos caves = BiomeLocator.locate(SEED, BiomeLocator.byId("ice_caves").orElseThrow(), new BlockPos(0, 64, 0)).orElseThrow();
         StructureLocation crevasse = StructureCalculator.findNearest(SEED, StructureType.ICE_CREVASSE, 0, 0, 4096);
-        assertEquals(new BlockPos(-1883, -27, 77), new BlockPos(caves.blockX(), caves.blockY(), caves.blockZ()));
+        assertEquals(new BlockPos(-1888, 0, 1856), caves);
         assertEquals(new BlockPos(-2044, -11, 20), new BlockPos(crevasse.blockX(), crevasse.blockY(), crevasse.blockZ()));
     }
 
