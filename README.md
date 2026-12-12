@@ -73,6 +73,7 @@ Watch the full in-game demonstration on YouTube: [https://www.youtube.com/watch?
 | **`N` Key** | Toggles the top-left live Minimap HUD on or off (rebindable in Controls). |
 | **Left-Click Drag / Scroll** | Pans across the map and zooms between `1px = 128m` and `4.0x`. |
 | **Click Structure Icon** | Opens the structure details popup to track a 3D waypoint, mark as done, or copy/paste `/tp` coordinates. |
+| **Click Numbered Icon** | Zooms in on a spot where several structure icons overlap, until they split apart. |
 | `/seedbase` or `/seedmap` | Opens the SeedBase Map screen. |
 | `/seedbase scan` | Reads and applies the world seed automatically from the integrated server (Singleplayer only). |
 | `/seedbase seed` | Prints the currently active world seed in chat. |
@@ -98,7 +99,7 @@ This release targets **Minecraft 26.4** running on **Fabric Loader** (`>=0.16.0`
 <!-- faq-versions:end -->
 
 ### Why do some structures stay hidden until I zoom in?
-High-density features such as Dungeons, Iron and Copper Veins, Mineshafts, Caves, Ravines, Lava Pools, Fossils, Amethyst Geodes, Ice Caves, Ice Crevasses, and Slime Chunks can have hundreds or thousands of markers in a single zoomed-out view. To keep map rendering responsive and prevent icon clutter, features unlock across zoom area tiers (`2,500` chunks for micro features, `40,000` chunks for dense underground features, and `786,432` chunks for regional structures). Scroll the mouse wheel to zoom in, or click the zoom hint banner at the top of the map to jump straight to the required zoom level.
+Most structures in every dimension (Villages, Outposts, Temples, Monuments, Ancient Cities, Trial Chambers, Ruined Portals, Fortresses, Bastions, End Cities, End Gateways, and more) stay on the map up to a view about 57 km wide, so you can plan routes across a whole region like on ChunkBase. High-density features such as Dungeons, Iron and Copper Veins, Caves, Ravines, Lava Pools, Fossils, Amethyst Geodes, Ice Caves, Ice Crevasses, and Slime Chunks can have hundreds or thousands of markers in a single zoomed-out view, and a few structures (Mineshafts, Shipwrecks, Ocean Ruins, Desert Wells) are either very numerous or slow to compute. To keep the map responsive, those unlock across zoom area tiers (`2,500` chunks for micro features, `40,000` chunks for dense underground features, `786,432` chunks for Mineshafts, Shipwrecks, Ocean Ruins and Desert Wells, and `6,291,456` chunks for everything else). Scroll the mouse wheel to zoom in, or click the zoom hint banner at the top of the map to jump straight to the required zoom level. When icons would overlap, they merge into one icon with a number showing how many structures are there; click it to zoom in on that spot.
 
 ### Why doesn't the map rescan from scratch every time I reopen it?
 Every scanned area across Overworld, Nether, and The End is written to a persistent sector cache on disk (`64x64` chunks per sector file). Closing and reopening the map, switching dimensions, or restarting the game reloads cached structures directly from disk. You can also click **`Scanned Seeds`** in the map screen to inspect cached structure counts per dimension and switch back to any previously scanned seed.

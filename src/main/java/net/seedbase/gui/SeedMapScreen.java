@@ -97,6 +97,8 @@ public class SeedMapScreen extends Screen {
     private static final long MICRO_FEATURE_MAX_CHUNKS = 2_500L;
     private static final long DENSE_FEATURE_MAX_CHUNKS = 40_000L;
     private static final long REGIONAL_FEATURE_MAX_CHUNKS = 786_432L;
+    /** About 6.3 million chunks: a view roughly 57 km x 28 km, wider than ChunkBase's default seed map view. */
+    private static final long WIDE_FEATURE_MAX_CHUNKS = 6_291_456L;
     private static final long SCAN_BANNER_DELAY_MS = 80L;
     private static final int[] SCALE_BAR_STEPS = {10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000};
 
@@ -497,25 +499,16 @@ public class SeedMapScreen extends Screen {
             requestStructuresUpdate(seed, currentDimension, queryMinX, queryMinZ, queryMaxX, queryMaxZ, activeQueryFeatures, includeDungeonGapples);
         }
 
-        boolean showCompleted = CompletedManager.getInstance().isShowCompleted();
+        visibleMarkers = buildVisibleMarkers(seed, chunkArea);
         long nowMs = System.currentTimeMillis();
-        for (StructureLocation loc : cachedStructures) {
-            if (!enabledStructures.contains(loc.type())) continue;
-            if (isHiddenAtZoom(loc.type(), chunkArea)) {
-                continue;
-            }
+        MapMarker hoveredMarker = (!filterDrawerOpen || mouseX > DRAWER_WIDTH) ? markerAt(mouseX, mouseY) : null;
+        for (MapMarker marker : visibleMarkers) {
+            StructureLocation loc = marker.anchor();
+            int screenX = marker.screenX();
+            int screenY = marker.screenY();
+            boolean isComp = marker.completed();
 
-            int screenX = (int) Math.round(halfW + (loc.blockX() - centerX) * zoom);
-            int screenY = (int) Math.round(halfH + (loc.blockZ() - centerZ) * zoom);
-            if (screenX < -10 || screenX > width + 10 || screenY < -10 || screenY > height + 10) {
-                continue;
-            }
-
-            boolean isComp = CompletedManager.getInstance().isCompleted(seed, currentDimension, loc.blockX(), loc.blockZ());
-            if (isComp && !showCompleted) continue;
-
-            boolean isSelected = selectedStructure != null && selectedStructure.blockX() == loc.blockX() && selectedStructure.blockZ() == loc.blockZ();
-            if (isSelected) {
+            if (marker.selected()) {
                 int pulse = (int) (Math.sin(nowMs / 150.0) * 30 + 225);
                 int selColor = (pulse << 24) | 0x3B82F6;
                 context.fill(screenX - 11, screenY - 11, screenX + 11, screenY - 9, selColor);
@@ -524,8 +517,7 @@ public class SeedMapScreen extends Screen {
                 context.fill(screenX + 9, screenY - 11, screenX + 11, screenY + 11, selColor);
             }
 
-            boolean isWp = net.seedbase.waypoint.WaypointManager.getInstance().isWaypointAt(loc.blockX(), loc.blockZ());
-            if (isWp) {
+            if (marker.tracked()) {
                 int pulse = (int) (Math.sin(nowMs / 200.0) * 40 + 200);
                 int ringColor = (pulse << 24) | 0x00FF88;
                 context.fill(screenX - 11, screenY - 11, screenX + 11, screenY - 9, ringColor);
@@ -534,10 +526,127 @@ public class SeedMapScreen extends Screen {
                 context.fill(screenX + 9, screenY - 11, screenX + 11, screenY + 11, ringColor);
             }
 
-            boolean hovered = (!filterDrawerOpen || mouseX > DRAWER_WIDTH) &&
-                    Math.abs(mouseX - screenX) <= 8 && Math.abs(mouseY - screenY) <= 8;
+            boolean hovered = marker == hoveredMarker;
             StructureIconRenderer.renderIcon(context, loc.getIcon(), screenX - 8, screenY - 8, 16, 16, hovered, isComp);
+            if (marker.count() > 1) {
+                renderMarkerCountBadge(context, screenX, screenY, marker.count());
+            }
         }
+    }
+
+    /** One icon on the map: a single structure, or several whose icons would overlap at this zoom. */
+    private record MapMarker(
+            StructureLocation anchor, int screenX, int screenY, int count,
+            boolean completed, boolean selected, boolean tracked
+    ) {}
+
+    private static final int MARKER_MERGE_PX = 10;
+    private static final int MARKER_HIT_PX = 8;
+    private List<MapMarker> visibleMarkers = Collections.emptyList();
+
+    /**
+     * Collects the structures drawn this frame and merges those whose icons would overlap into one marker with a
+     * count, the way ChunkBase does at wide zoom. The selected and tracked structures go first so they always
+     * stay the visible icon of their group.
+     */
+    private List<MapMarker> buildVisibleMarkers(long seed, long chunkArea) {
+        List<StructureLocation> source = cachedStructures;
+        if (source.isEmpty()) {
+            return Collections.emptyList();
+        }
+        int halfW = width / 2;
+        int halfH = height / 2;
+        CompletedManager completedManager = CompletedManager.getInstance();
+        boolean showCompleted = completedManager.isShowCompleted();
+        var waypoints = net.seedbase.waypoint.WaypointManager.getInstance();
+
+        int n = source.size();
+        StructureLocation[] locs = new StructureLocation[n];
+        int[] xs = new int[n];
+        int[] ys = new int[n];
+        boolean[] completed = new boolean[n];
+        boolean[] tracked = new boolean[n];
+        int count = 0;
+        int firstNormal = 0;
+        for (int pass = 0; pass < 3; pass++) {
+            for (StructureLocation loc : source) {
+                if (!enabledStructures.contains(loc.type()) || isHiddenAtZoom(loc.type(), chunkArea)) continue;
+                int screenX = (int) Math.round(halfW + (loc.blockX() - centerX) * zoom);
+                int screenY = (int) Math.round(halfH + (loc.blockZ() - centerZ) * zoom);
+                if (screenX < -10 || screenX > width + 10 || screenY < -10 || screenY > height + 10) continue;
+
+                boolean isSelected = selectedStructure != null
+                        && selectedStructure.blockX() == loc.blockX() && selectedStructure.blockZ() == loc.blockZ();
+                boolean isWp = waypoints.isWaypointAt(loc.blockX(), loc.blockZ());
+                int wantedPass = isSelected ? 0 : (isWp ? 1 : 2);
+                if (wantedPass != pass) continue;
+
+                boolean isComp = completedManager.isCompleted(seed, currentDimension, loc.blockX(), loc.blockZ());
+                if (isComp && !showCompleted) continue;
+
+                locs[count] = loc;
+                xs[count] = screenX;
+                ys[count] = screenY;
+                completed[count] = isComp;
+                tracked[count] = isWp;
+                count++;
+            }
+            if (pass == 0) {
+                firstNormal = count;
+            }
+        }
+        if (count == 0) {
+            return Collections.emptyList();
+        }
+
+        int[] anchorOf = MarkerClusterer.cluster(xs, ys, count, MARKER_MERGE_PX);
+        int[] members = new int[count];
+        boolean[] groupTracked = new boolean[count];
+        for (int i = 0; i < count; i++) {
+            members[anchorOf[i]]++;
+            if (tracked[i]) {
+                groupTracked[anchorOf[i]] = true;
+            }
+        }
+        List<MapMarker> markers = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            if (anchorOf[i] != i) continue;
+            markers.add(new MapMarker(
+                    locs[i], xs[i], ys[i], members[i], completed[i], i < firstNormal, groupTracked[i]
+            ));
+        }
+        // Draw the selected and tracked groups last so nothing covers their highlight.
+        if (firstNormal > 0 || markers.stream().anyMatch(MapMarker::tracked)) {
+            List<MapMarker> ordered = new ArrayList<>(markers.size());
+            for (MapMarker m : markers) if (!m.selected() && !m.tracked()) ordered.add(m);
+            for (MapMarker m : markers) if (!m.selected() && m.tracked()) ordered.add(m);
+            for (MapMarker m : markers) if (m.selected()) ordered.add(m);
+            markers = ordered;
+        }
+        return markers;
+    }
+
+    /** The marker under the mouse, preferring the one drawn on top. */
+    private MapMarker markerAt(double mouseX, double mouseY) {
+        List<MapMarker> markers = visibleMarkers;
+        for (int i = markers.size() - 1; i >= 0; i--) {
+            MapMarker m = markers.get(i);
+            if (Math.abs(mouseX - m.screenX()) <= MARKER_HIT_PX && Math.abs(mouseY - m.screenY()) <= MARKER_HIT_PX) {
+                return m;
+            }
+        }
+        return null;
+    }
+
+    private void renderMarkerCountBadge(GuiGraphicsExtractor context, int screenX, int screenY, int count) {
+        String label = count > 99 ? "99+" : Integer.toString(count);
+        int textW = font.width(label);
+        int boxW = Math.max(10, textW + 4);
+        int boxH = 10;
+        int boxX = screenX + 9 - boxW / 2;
+        int boxY = screenY - 13;
+        drawBorderedBox(context, boxX, boxY, boxW, boxH, 0xEE1F2329, 0xFFE5E7EB);
+        context.text(font, Component.literal(label), boxX + (boxW - textW) / 2 + 1, boxY + 1, 0xFFFFFFFF, false);
     }
 
     private void renderPlayerMarker(GuiGraphicsExtractor context, int mouseX, int mouseY) {
@@ -656,9 +765,12 @@ public class SeedMapScreen extends Screen {
             case BIOME, MANSION, STRONGHOLD, GOLDEN_APPLE -> Long.MAX_VALUE;
             case SLIME_CHUNK -> 32_768L;
             case DUNGEON, IRON_VEIN, COPPER_VEIN, ICE_CREVASSE -> MICRO_FEATURE_MAX_CHUNKS;
-            case MINESHAFT, AMETHYST_GEODE, FOSSIL, NETHER_FOSSIL,
+            case AMETHYST_GEODE, FOSSIL, NETHER_FOSSIL,
                  CAVE, RAVINE, LAVA_POOL, ICE_CAVES -> DENSE_FEATURE_MAX_CHUNKS;
-            default -> REGIONAL_FEATURE_MAX_CHUNKS;
+            // Shipwrecks, ocean ruins and desert wells cost far more per chunk than other structures, and
+            // mineshafts are too numerous for a 50 km view, so these stop at a 14 km view.
+            case SHIPWRECK, OCEAN_RUIN, DESERT_WELL, MINESHAFT -> REGIONAL_FEATURE_MAX_CHUNKS;
+            default -> WIDE_FEATURE_MAX_CHUNKS;
         };
     }
 
@@ -1002,50 +1114,49 @@ public class SeedMapScreen extends Screen {
         if (mouseY < 38 || mouseY > height - 28) return;
         if (untrackButton != null && untrackButton.isVisible() && untrackButton.isMouseOver(mouseX, mouseY)) return;
 
-        int halfW = width / 2;
-        int halfH = height / 2;
         Minecraft client = Minecraft.getInstance();
-        long seed = SeedManager.getInstance().getActiveSeed();
 
-        long chunkArea = computeVisibleChunkArea();
-        boolean showCompleted = CompletedManager.getInstance().isShowCompleted();
-        for (StructureLocation loc : cachedStructures) {
-            if (!enabledStructures.contains(loc.type())) continue;
-            if (isHiddenAtZoom(loc.type(), chunkArea)) continue;
-
-            int screenX = (int) Math.round(halfW + (loc.blockX() - centerX) * zoom);
-            int screenY = (int) Math.round(halfH + (loc.blockZ() - centerZ) * zoom);
-
-            if (Math.abs(mouseX - screenX) <= 8 && Math.abs(mouseY - screenY) <= 8) {
-                boolean isComp = CompletedManager.getInstance().isCompleted(seed, currentDimension, loc.blockX(), loc.blockZ());
-                if (isComp && !showCompleted) continue;
-
-                int dist = 0;
-                if (client.player != null) {
-                    double dx = loc.blockX() - client.player.getX();
-                    double dz = loc.blockZ() - client.player.getZ();
-                    dist = (int) Math.round(Math.sqrt(dx * dx + dz * dz));
-                }
-
-                boolean isWp = net.seedbase.waypoint.WaypointManager.getInstance().isWaypointAt(loc.blockX(), loc.blockZ());
-                int displayY = getTargetYForStructure(loc);
-
-                List<Component> tooltip = new ArrayList<>();
-                tooltip.add(Component.literal("§6§l" + loc.displayName() + (isWp ? " §a[TRACKED]" : "")));
-                if (loc.type() == StructureType.DUNGEON) {
-                    tooltip.add(Component.literal("§6§l[POSSIBLE]"));
-                }
-                if (isComp) {
-                    tooltip.add(Component.literal("§a✔ Completed"));
-                }
-                tooltip.add(Component.literal(String.format("§fCoords: §b%d, %d, %d", loc.blockX(), displayY, loc.blockZ())));
-                tooltip.add(Component.literal("§7Distance: §e" + dist + " blocks"));
-                tooltip.add(Component.literal("§e[Click icon for Menu & Completed]"));
-                tooltip.add(Component.literal("§8[Shift-Click to copy /tp]"));
-                context.setComponentTooltipForNextFrame(font, tooltip, mouseX, mouseY);
-                break;
-            }
+        MapMarker marker = markerAt(mouseX, mouseY);
+        if (marker == null) {
+            return;
         }
+        StructureLocation loc = marker.anchor();
+        int dist = 0;
+        if (client.player != null) {
+            double dx = loc.blockX() - client.player.getX();
+            double dz = loc.blockZ() - client.player.getZ();
+            dist = (int) Math.round(Math.sqrt(dx * dx + dz * dz));
+        }
+
+        boolean isWp = net.seedbase.waypoint.WaypointManager.getInstance().isWaypointAt(loc.blockX(), loc.blockZ());
+        int displayY = getTargetYForStructure(loc);
+
+        List<Component> tooltip = new ArrayList<>();
+        tooltip.add(Component.literal("§6§l" + loc.displayName() + (isWp ? " §a[TRACKED]" : "")));
+        if (loc.type() == StructureType.DUNGEON) {
+            tooltip.add(Component.literal("§6§l[POSSIBLE]"));
+        }
+        if (marker.completed()) {
+            tooltip.add(Component.literal("§a✔ Completed"));
+        }
+        tooltip.add(Component.literal(String.format("§fCoords: §b%d, %d, %d", loc.blockX(), displayY, loc.blockZ())));
+        tooltip.add(Component.literal("§7Distance: §e" + dist + " blocks"));
+        if (marker.count() > 1) {
+            int others = marker.count() - 1;
+            tooltip.add(Component.literal("§d+" + others + " more structure" + (others == 1 ? "" : "s") + " here"));
+        }
+        if (zoomsInOnClick(marker)) {
+            tooltip.add(Component.literal("§e[Click to zoom in]"));
+        } else {
+            tooltip.add(Component.literal("§e[Click icon for Menu & Completed]"));
+        }
+        tooltip.add(Component.literal("§8[Shift-Click to copy /tp]"));
+        context.setComponentTooltipForNextFrame(font, tooltip, mouseX, mouseY);
+    }
+
+    /** A grouped marker zooms in to split its icons apart, until the map cannot zoom in any further. */
+    private boolean zoomsInOnClick(MapMarker marker) {
+        return marker.count() > 1 && zoom < MAX_ZOOM;
     }
 
     private record PopoverLayout(
@@ -1411,32 +1522,26 @@ public class SeedMapScreen extends Screen {
                 }
             }
 
-            long seed = SeedManager.getInstance().getActiveSeed();
-            long chunkArea = computeVisibleChunkArea();
-            boolean showCompleted = CompletedManager.getInstance().isShowCompleted();
-            for (StructureLocation loc : cachedStructures) {
-                if (!enabledStructures.contains(loc.type())) continue;
-                if (isHiddenAtZoom(loc.type(), chunkArea)) continue;
+            MapMarker marker = markerAt(mouseX, mouseY);
+            if (marker != null) {
+                StructureLocation loc = marker.anchor();
+                int targetY = getTargetYForStructure(loc);
 
-                int screenX = (int) Math.round(halfW + (loc.blockX() - centerX) * zoom);
-                int screenY = (int) Math.round(halfH + (loc.blockZ() - centerZ) * zoom);
-
-                if (Math.abs(mouseX - screenX) <= 8 && Math.abs(mouseY - screenY) <= 8) {
-                    boolean isComp = CompletedManager.getInstance().isCompleted(seed, currentDimension, loc.blockX(), loc.blockZ());
-                    if (isComp && !showCompleted) continue;
-                    int targetY = getTargetYForStructure(loc);
-
-                    if (event.hasShiftDown()) {
-                        String cmd = formatTeleportCommand(loc, targetY);
-                        Minecraft.getInstance().keyboardHandler.setClipboard(cmd);
-                        showNotification("Copied: " + cmd);
-                        return true;
-                    }
-
-                    selectedStructure = loc;
-                    selectedTargetY = targetY;
+                if (event.hasShiftDown()) {
+                    String cmd = formatTeleportCommand(loc, targetY);
+                    Minecraft.getInstance().keyboardHandler.setClipboard(cmd);
+                    showNotification("Copied: " + cmd);
                     return true;
                 }
+
+                if (zoomsInOnClick(marker)) {
+                    zoomAround(marker.screenX(), marker.screenY(), zoom * 2.0);
+                    return true;
+                }
+
+                selectedStructure = loc;
+                selectedTargetY = targetY;
+                return true;
             }
 
             // Dragging map with Left Click, Right Click, or Middle Click
@@ -1485,6 +1590,58 @@ public class SeedMapScreen extends Screen {
         }
     }
 
+    /** How long a query runs before its partial results are shown; cached views finish well within this. */
+    private static final long PARTIAL_PUBLISH_DELAY_MS = 200L;
+
+    /**
+     * Shows what a wide query has found so far, from the center outwards. Structures from the previous view stay
+     * visible in sectors the query has not reached yet, so panning never blanks the edges of the map.
+     */
+    private static StructureCalculator.RegionProgress progressPublisher(
+            StructureQuery query,
+            List<StructureLocation> fixed,
+            List<StructureLocation> previous,
+            java.util.function.BooleanSupplier cancelled
+    ) {
+        long startMs = System.currentTimeMillis();
+        return (soFar, done) -> {
+            if (cancelled.getAsBoolean() || System.currentTimeMillis() - startMs < PARTIAL_PUBLISH_DELAY_MS) {
+                return;
+            }
+            publishIfCurrent(query, merged(fixed, soFar, previous, done, query));
+        };
+    }
+
+    private static List<StructureLocation> merged(
+            List<StructureLocation> fixed,
+            List<StructureLocation> soFar,
+            List<StructureLocation> previous,
+            StructureCalculator.ChunkCoverage done,
+            StructureQuery query
+    ) {
+        List<StructureLocation> out = new ArrayList<>(fixed.size() + soFar.size() + previous.size());
+        out.addAll(fixed);
+        out.addAll(soFar);
+        for (StructureLocation loc : previous) {
+            if (loc.chunkX() < query.minCX() || loc.chunkX() > query.maxCX()
+                    || loc.chunkZ() < query.minCZ() || loc.chunkZ() > query.maxCZ()) {
+                continue;
+            }
+            if (done != null && done.covers(loc.chunkX(), loc.chunkZ())) {
+                continue;
+            }
+            out.add(loc);
+        }
+        return List.copyOf(out);
+    }
+
+    private static void publishIfCurrent(StructureQuery query, List<StructureLocation> structures) {
+        SeedMapScreen screen = activeScreenInstance;
+        if (screen != null && targetStructureQuery == query && screen.currentDimension == query.dim()) {
+            screen.cachedStructures = structures;
+        }
+    }
+
     private static void runQueryWorkerLoop(AtomicBoolean pendingFlag, boolean closeZoomWorker) {
         if (ACTIVE_WORKER_COUNT.getAndIncrement() == 0) {
             structureComputeStartMs = System.currentTimeMillis();
@@ -1508,6 +1665,10 @@ public class SeedMapScreen extends Screen {
                         StructureQuery cur = targetStructureQuery;
                         return cur != null && cur != query;
                     };
+                    SeedMapScreen startScreen = activeScreenInstance;
+                    List<StructureLocation> previous = (startScreen != null && startScreen.currentDimension == query.dim())
+                            ? startScreen.cachedStructures
+                            : List.of();
                     List<StructureLocation> found;
                     if (query.dim() == StructureType.Dimension.OVERWORLD
                             && !query.includeDungeonGapples()
@@ -1525,21 +1686,26 @@ public class SeedMapScreen extends Screen {
                             continue;
                         }
                         if (!baseFeatures.isEmpty()) {
-                            SeedMapScreen midScreen = activeScreenInstance;
-                            if (midScreen != null && midScreen.currentDimension == query.dim()) {
-                                midScreen.cachedStructures = List.copyOf(gapples);
+                            List<StructureLocation> previousBase = new ArrayList<>(previous.size());
+                            for (StructureLocation loc : previous) {
+                                if (loc.type() != StructureType.GOLDEN_APPLE) {
+                                    previousBase.add(loc);
+                                }
                             }
+                            publishIfCurrent(query, merged(gapples, List.of(), previousBase, null, query));
                             found = new ArrayList<>(gapples.size() + 64);
                             found.addAll(gapples);
                             found.addAll(StructureCalculator.findStructuresInRegion(
-                                    query.seed(), query.dim(), query.minCX(), query.minCZ(), query.maxCX(), query.maxCZ(), baseFeatures, cancelled
+                                    query.seed(), query.dim(), query.minCX(), query.minCZ(), query.maxCX(), query.maxCZ(), baseFeatures, cancelled,
+                                    progressPublisher(query, gapples, previousBase, cancelled)
                             ));
                         } else {
                             found = gapples;
                         }
                     } else {
                         found = StructureCalculator.findStructuresInRegion(
-                                query.seed(), query.dim(), query.minCX(), query.minCZ(), query.maxCX(), query.maxCZ(), query.features(), cancelled
+                                query.seed(), query.dim(), query.minCX(), query.minCZ(), query.maxCX(), query.maxCZ(), query.features(), cancelled,
+                                progressPublisher(query, List.of(), previous, cancelled)
                         );
                     }
                     if (cancelled.getAsBoolean()) {
@@ -1670,16 +1836,20 @@ public class SeedMapScreen extends Screen {
         }
 
         if (verticalAmount != 0) {
-            double oldZoom = zoom;
-            setZoom(verticalAmount > 0 ? zoom * 1.25 : zoom / 1.25);
-
-            int halfW = width / 2;
-            int halfH = height / 2;
-            centerX += (mouseX - halfW) * (1.0 / oldZoom - 1.0 / zoom);
-            centerZ += (mouseY - halfH) * (1.0 / oldZoom - 1.0 / zoom);
+            zoomAround(mouseX, mouseY, verticalAmount > 0 ? zoom * 1.25 : zoom / 1.25);
             return true;
         }
         return super.mouseScrolled(mouseX, mouseY, horizontalAmount, verticalAmount);
+    }
+
+    /** Changes the zoom while keeping the world point under {@code (screenX, screenY)} in place. */
+    private void zoomAround(double screenX, double screenY, double targetZoom) {
+        double oldZoom = zoom;
+        setZoom(targetZoom);
+        int halfW = width / 2;
+        int halfH = height / 2;
+        centerX += (screenX - halfW) * (1.0 / oldZoom - 1.0 / zoom);
+        centerZ += (screenY - halfH) * (1.0 / oldZoom - 1.0 / zoom);
     }
 
     private void setZoom(double targetZoom) {
