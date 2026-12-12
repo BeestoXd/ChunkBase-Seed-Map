@@ -244,6 +244,21 @@ public final class StructureDiskCache {
         return 1L << ((lx << 3) | lz);
     }
 
+    /** Seeds being probed by the seed finder: computed in memory only, never read from or written to disk. */
+    private static final java.util.Set<Long> TRANSIENT_SEEDS = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    public static void beginTransient(long worldSeed) {
+        TRANSIENT_SEEDS.add(worldSeed);
+    }
+
+    public static void endTransient(long worldSeed) {
+        TRANSIENT_SEEDS.remove(worldSeed);
+    }
+
+    public static boolean isTransient(long worldSeed) {
+        return !TRANSIENT_SEEDS.isEmpty() && TRANSIENT_SEEDS.contains(worldSeed);
+    }
+
     public static boolean isCacheable(StructureType type) {
         return type != null && type != StructureType.BIOME && type != StructureType.SLIME_CHUNK;
     }

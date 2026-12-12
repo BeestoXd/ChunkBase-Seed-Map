@@ -137,6 +137,10 @@ public final class StructureCalculator {
         if (cacheableTypes.isEmpty()) {
             return results;
         }
+        if (StructureDiskCache.isTransient(worldSeed)) {
+            // The seed finder probes thousands of seeds; keep them out of the per-seed cache folders.
+            return computeUncachedRange(worldSeed, dimension, minChunkX, minChunkZ, maxChunkX, maxChunkZ, cacheableTypes, cancelled);
+        }
 
         int minCellX = StructureDiskCache.chunkToRegionCoord(minChunkX);
         int maxCellX = StructureDiskCache.chunkToRegionCoord(maxChunkX);

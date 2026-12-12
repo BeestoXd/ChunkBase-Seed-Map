@@ -162,6 +162,52 @@ public final class BiomeLocator {
         return found == null ? Optional.empty() : Optional.of(found.getFirst().immutable());
     }
 
+    /**
+     * Horizontal distance from {@code origin} to the nearest place of {@code biome} within {@code radius}
+     * blocks, read the way the map is coloured (the map's Y, or the cave Ys for cave biomes), or -1 if there
+     * is none. A radius of 0 asks for the biome at {@code origin} itself, per block as F3 shows it. Used by
+     * the seed finder, so it searches nearest first and stops at the first ring past the closest match.
+     */
+    public static int nearestWithin(long seed, BiomeEntry biome, BlockPos origin, int radius, BooleanSupplier cancelled) {
+        Sources sources = borrow(seed, biome.dimension());
+        if (sources == null) return -1;
+        NoiseBiomeResolver resolver = sources.source().createCachingResolver(sources.randomState());
+        ResourceKey<Biome> key = biome.key();
+        int[] ys = isCaveBiome(biome) ? CAVE_YS : new int[]{WorldTerrainProvider.tileBiomeY(biome.dimension())};
+        if (radius <= 0) {
+            BiomeManager fuzzy = new BiomeManager(resolver::getNoiseBiome, BiomeManager.obfuscateSeed(seed));
+            for (int y : ys) {
+                if (fuzzy.getBiome(new BlockPos(origin.getX(), y, origin.getZ())).is(key)) return 0;
+            }
+            return -1;
+        }
+        int step = radius <= 256 ? 8 : (radius <= 1024 ? 16 : HORIZONTAL_STEP);
+        int rings = radius / step;
+        long radiusSq = (long) radius * radius;
+        long best = Long.MAX_VALUE;
+        for (int r = 0; r <= rings; r++) {
+            long ringMin = (long) r * step;
+            if (best != Long.MAX_VALUE && ringMin * ringMin > best) break;
+            if (cancelled.getAsBoolean()) return -1;
+            for (int i = -r; i <= r; i++) {
+                for (int j = -r; j <= r; j++) {
+                    if (Math.max(Math.abs(i), Math.abs(j)) != r) continue;
+                    long dx = (long) i * step, dz = (long) j * step;
+                    long d2 = dx * dx + dz * dz;
+                    if (d2 > radiusSq || d2 >= best) continue;
+                    int qx = QuartPos.fromBlock(origin.getX() + (int) dx), qz = QuartPos.fromBlock(origin.getZ() + (int) dz);
+                    for (int y : ys) {
+                        if (resolver.getNoiseBiome(qx, QuartPos.fromBlock(y), qz).is(key)) {
+                            best = d2;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        return best == Long.MAX_VALUE ? -1 : (int) Math.round(Math.sqrt(best));
+    }
+
     /** A biome pin: the biome and the block {@code /locate biome} reports for its patch. */
     public record BiomePin(BiomeEntry biome, BlockPos pos) {}
 
