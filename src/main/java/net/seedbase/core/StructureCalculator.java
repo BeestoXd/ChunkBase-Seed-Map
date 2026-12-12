@@ -36,6 +36,11 @@ public final class StructureCalculator {
             return customName != null ? customName : type.getDisplayName();
         }
 
+        /** Horizontal distance in blocks from (x, z), rounded; computed in double so far origins do not overflow. */
+        public long horizontalDistanceTo(int x, int z) {
+            return Math.round(Math.hypot((double) blockX - x, (double) blockZ - z));
+        }
+
         public Identifier getIcon() {
             return customIcon != null ? customIcon : type.getIconTexture();
         }
