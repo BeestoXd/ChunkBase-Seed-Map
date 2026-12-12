@@ -4,14 +4,14 @@
 
 # ChunkBase Seed Map
 
-**ChunkBase Seed Map** (`SeedBase`) is a client-side Fabric mod for **Minecraft 26.4** that brings an interactive ChunkBase-style biome and structure map directly inside the game. Browse biomes, slime chunks, and 33 structure and terrain features across the Overworld, Nether, and The End, track targets in 3D space with an on-screen waypoint HUD, and view nearby terrain on a live corner minimap.
+**ChunkBase Seed Map** (`SeedBase`) is a client-side Fabric mod for **Minecraft 26.4** that brings an interactive ChunkBase-style biome and structure map directly inside the game. Browse biomes, slime chunks, and 35 structure and terrain features across the Overworld, Nether, and The End, track targets in 3D space with an on-screen waypoint HUD, and view nearby terrain on a live corner minimap.
 
 ---
 
 ## Features
 
 - Runs entirely on the client (`environment: client`), working in Singleplayer and on vanilla or modded Multiplayer servers when you know the world seed.
-- Renders full-color biome maps and 33 toggleable features across all three dimensions:
+- Renders full-color biome maps and 35 toggleable features across all three dimensions:
   - Overworld: Village (biome variants), Abandoned Camp, Trial Chamber, Trail Ruins, Stronghold, Ancient City, Slime Chunk, Pillager Outpost, Woodland Mansion, Dungeon (Zombie, Skeleton, and Spider spawners), Buried Treasure, Ruined Portal, Desert Temple, Cave, Mineshaft, Ocean Monument, Lava Pool, Iron Vein, Copper Vein, Amethyst Geode, Ravine, Jungle Temple, Fossil, Shipwreck, Witch Hut, Ocean Ruin, Igloo, Enchanted Golden Apple chests, and Desert Well.
   - Nether: Nether Fortress, Bastion Remnant, Ruined Portal, and Nether Fossil.
   - The End: End City (`with ship` and `without ship` distinct icons) and outer-island End Gateway.
