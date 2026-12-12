@@ -61,26 +61,56 @@ public final class SeedFinderScreen extends Screen {
         shownRunning = running();
         addRenderableWidget(Button.builder(Component.literal("Back"), b -> onClose()).bounds(12, 8, 56, 20).build());
 
+        Button presets = Button.builder(Component.literal("Presets..."), b -> openPresets())
+                .bounds(width - 12 - 80, 8, 80, 20).build();
+        presets.active = !busy;
+        addRenderableWidget(presets);
+
         int y = HEADER_HEIGHT + 20;
         int x = 12;
-        int targetW = Math.max(100, Math.min(170, width - 24 - 70 - 104 - 24 - 12));
+        // [kind 64] [count 26] [target] [from 44] [distance 86] [x 20], 4 apart.
+        int targetW = Math.max(90, Math.min(170, width - 24 - 64 - 26 - 44 - 86 - 20 - 20));
         for (int i = 0; i < CONDITIONS.size(); i++) {
             final int index = i;
             SeedFinder.Condition c = CONDITIONS.get(i);
-            Button kind = Button.builder(Component.literal(c.kind() == SeedFinder.Kind.STRUCTURE ? "Structure" : "Biome"),
-                    b -> toggleKind(index)).bounds(x, y, 70, 20).build();
+            int bx = x;
+            Button kind = Button.builder(Component.literal(switch (c.kind()) {
+                        case STRUCTURE -> "Structure";
+                        case BIOME -> "Biome";
+                        case ISLAND -> "Island";
+                    }), b -> toggleKind(index)).bounds(bx, y, 64, 20).build();
+            bx += 68;
+            Button count = Button.builder(Component.literal(c.count() + "x"), b -> {
+                SeedFinder.Condition cur = CONDITIONS.get(index);
+                CONDITIONS.set(index, cur.withCount(cur.count() % SeedFinder.MAX_COUNT + 1));
+                rebuildWidgets();
+            }).bounds(bx, y, 26, 20).build();
+            bx += 30;
             Button target = Button.builder(Component.literal(c.targetName()), b -> pickTarget(index))
-                    .bounds(x + 74, y, targetW, 20).build();
-            Button radius = Button.builder(Component.literal(radiusLabel(c.radius())), b -> cycleRadius(index))
-                    .bounds(x + 78 + targetW, y, 100, 20).build();
+                    .bounds(bx, y, targetW, 20).build();
+            bx += targetW + 4;
+            Button from = Button.builder(Component.literal(c.fromOrigin() ? "0,0" : "Spawn"), b -> {
+                SeedFinder.Condition cur = CONDITIONS.get(index);
+                CONDITIONS.set(index, cur.withOrigin(!cur.fromOrigin()));
+                rebuildWidgets();
+            }).bounds(bx, y, 44, 20).build();
+            bx += 48;
+            Button radius = Button.builder(Component.literal(radiusLabel(c)), b -> cycleRadius(index))
+                    .bounds(bx, y, 86, 20).build();
+            bx += 90;
             Button remove = Button.builder(Component.literal("x"), b -> {
                 CONDITIONS.remove(index);
                 rebuildWidgets();
-            }).bounds(x + 182 + targetW, y, 20, 20).build();
-            for (Button b : List.of(kind, target, radius, remove)) {
+            }).bounds(bx, y, 20, 20).build();
+            for (Button b : List.of(kind, count, target, from, radius, remove)) {
                 b.active = !busy;
                 addRenderableWidget(b);
             }
+            count.active = !busy && c.supportsCount();
+            count.setVisible(c.supportsCount());
+            target.active = !busy && c.kind() != SeedFinder.Kind.ISLAND;
+            from.active = !busy && c.kind() != SeedFinder.Kind.ISLAND;
+            from.setVisible(c.kind() != SeedFinder.Kind.ISLAND);
             y += ROW_HEIGHT;
         }
 
@@ -152,16 +182,31 @@ public final class SeedFinderScreen extends Screen {
         return s == null ? List.of() : s.results();
     }
 
-    private static String radiusLabel(int radius) {
-        return radius == 0 ? "At spawn" : "Within " + radius;
+    private static String radiusLabel(SeedFinder.Condition c) {
+        if (c.radius() == 0) return c.fromOrigin() ? "At 0,0" : "At spawn";
+        return "Within " + c.radius();
     }
 
     private void toggleKind(int index) {
         SeedFinder.Condition c = CONDITIONS.get(index);
-        CONDITIONS.set(index, c.kind() == SeedFinder.Kind.STRUCTURE
-                ? SeedFinder.Condition.biome(BiomeLocator.byId("plains").orElseThrow(), c.radius())
-                : SeedFinder.Condition.structure(StructureType.VILLAGE, c.radius()));
+        CONDITIONS.set(index, switch (c.kind()) {
+            case STRUCTURE -> SeedFinder.Condition.biome(BiomeLocator.byId("plains").orElseThrow(), c.radius());
+            case BIOME -> SeedFinder.Condition.island(c.radius());
+            case ISLAND -> SeedFinder.Condition.structure(StructureType.VILLAGE, c.radius());
+        });
         rebuildWidgets();
+    }
+
+    private void openPresets() {
+        List<SeedFinderPickScreen.Option> options = new ArrayList<>();
+        for (SeedFinder.Preset p : SeedFinder.presets()) {
+            options.add(SeedFinderPickScreen.Option.leaf(p.name(), p.icon(), p).withSubtitle(p.description()));
+        }
+        minecraft.setScreenAndShow(new SeedFinderPickScreen(this, "Presets", options, null, picked -> {
+            CONDITIONS.clear();
+            CONDITIONS.addAll(((SeedFinder.Preset) picked).conditions());
+            resultPage = 0;
+        }));
     }
 
     private void cycleRadius(int index) {
@@ -172,10 +217,8 @@ public final class SeedFinderScreen extends Screen {
             if (radii[i] == c.radius()) at = i;
         }
         int next = radii[(at + 1) % radii.length];
-        if (c.kind() == SeedFinder.Kind.STRUCTURE && next == 0) next = radii[1];
-        CONDITIONS.set(index, c.kind() == SeedFinder.Kind.STRUCTURE
-                ? SeedFinder.Condition.structure(c.structure(), c.variant(), next)
-                : SeedFinder.Condition.biome(c.biome(), next));
+        if (c.kind() != SeedFinder.Kind.BIOME && next == 0) next = radii[1];
+        CONDITIONS.set(index, c.withRadius(next));
         rebuildWidgets();
     }
 
@@ -190,8 +233,9 @@ public final class SeedFinderScreen extends Screen {
                 List<SeedFinder.Variant> variants = SeedFinder.variantsOf(t);
                 // Slow features take seconds per seed (see SeedFinder#isSlow); say so where they are picked.
                 String slow = SeedFinder.isSlow(t) ? " §7(slow)" : "";
+                String name = t.getDisplayName() + (t.getDimension() == StructureType.Dimension.NETHER ? " (Nether)" : "");
                 if (variants.isEmpty()) {
-                    options.add(SeedFinderPickScreen.Option.leaf(t.getDisplayName() + slow, t.getIconTexture(), new StructurePick(t, null)));
+                    options.add(SeedFinderPickScreen.Option.leaf(name + slow, t.getIconTexture(), new StructurePick(t, null)));
                     continue;
                 }
                 List<SeedFinderPickScreen.Option> kinds = new ArrayList<>();
@@ -204,7 +248,9 @@ public final class SeedFinderScreen extends Screen {
             minecraft.setScreenAndShow(new SeedFinderPickScreen(this, "Pick a structure", options,
                     new StructurePick(c.structure(), c.variant()), picked -> {
                         StructurePick pick = (StructurePick) picked;
-                        CONDITIONS.set(index, SeedFinder.Condition.structure(pick.type(), pick.variant(), c.radius()));
+                        SeedFinder.Condition picked2 = SeedFinder.Condition.structure(pick.type(), pick.variant(), c.radius())
+                                .withOrigin(c.fromOrigin());
+                        CONDITIONS.set(index, picked2.supportsCount() ? picked2.withCount(c.count()) : picked2);
                     }));
         } else {
             List<SeedFinderPickScreen.Option> options = new ArrayList<>();
@@ -212,7 +258,7 @@ public final class SeedFinderScreen extends Screen {
                 options.add(SeedFinderPickScreen.Option.leaf(b.displayName(), b.icon(), b));
             }
             minecraft.setScreenAndShow(new SeedFinderPickScreen(this, "Pick a biome", options, c.biome(), picked ->
-                    CONDITIONS.set(index, SeedFinder.Condition.biome((BiomeLocator.BiomeEntry) picked, c.radius()))));
+                    CONDITIONS.set(index, SeedFinder.Condition.biome((BiomeLocator.BiomeEntry) picked, c.radius()).withOrigin(c.fromOrigin()))));
         }
     }
 
@@ -265,7 +311,7 @@ public final class SeedFinderScreen extends Screen {
         context.text(font, Component.literal("§lSeed Finder"), 78, 14, TEXT_PRIMARY, true);
         context.text(font, Component.literal(statusLine()), 12, 30, statusColor(), true);
 
-        context.text(font, Component.literal("§lConditions §7(distances from world spawn)"), 12, HEADER_HEIGHT + 7, TEXT_SECONDARY, true);
+        context.text(font, Component.literal("§lConditions §7(blocks from spawn or 0,0; Nether in Nether blocks)"), 12, HEADER_HEIGHT + 7, TEXT_SECONDARY, true);
         if (CONDITIONS.isEmpty()) {
             context.text(font, Component.literal("No conditions: add at least one."), 12, HEADER_HEIGHT + 26, TEXT_MUTED, true);
         }
