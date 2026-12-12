@@ -470,9 +470,6 @@ public final class StructureCalculator {
                         wantGeode, wantFossil, wantWell, wantLava
                 ));
             }
-            if (filterTypes.contains(StructureType.ICE_CAVES)) {
-                results.addAll(IceCaveLocator.findIceCavesInRegion(worldSeed, minChunkX, minChunkZ, maxChunkX, maxChunkZ, cancelled));
-            }
             if (filterTypes.contains(StructureType.ICE_CREVASSE)) {
                 results.addAll(IceCaveLocator.findCrevassesInRegion(worldSeed, minChunkX, minChunkZ, maxChunkX, maxChunkZ, cancelled));
             }
@@ -539,7 +536,7 @@ public final class StructureCalculator {
         return switch (type) {
             case BIOME, SLIME_CHUNK, IRON_VEIN, COPPER_VEIN, DUNGEON, BURIED_TREASURE,
                  GOLDEN_APPLE, RAVINE, CAVE, AMETHYST_GEODE, FOSSIL, DESERT_WELL, LAVA_POOL,
-                 ICE_CAVES, ICE_CREVASSE -> true;
+                 ICE_CREVASSE -> true;
             default -> false;
         };
     }
@@ -585,7 +582,7 @@ public final class StructureCalculator {
             case ANCIENT_CITY -> -51;
             case STRONGHOLD -> 24;
             case MINESHAFT -> calculateMineshaftHeight(worldSeed, blockX, blockZ);
-            case AMETHYST_GEODE, ICE_CAVES, ICE_CREVASSE -> 0;
+            case AMETHYST_GEODE, ICE_CREVASSE -> 0;
             case IRON_VEIN -> -30;
             case COPPER_VEIN -> 24;
             case CAVE, RAVINE, DUNGEON -> 30;
@@ -863,7 +860,7 @@ public final class StructureCalculator {
         return switch (type) {
             case IRON_VEIN, COPPER_VEIN, DUNGEON, GOLDEN_APPLE, AMETHYST_GEODE,
                  FOSSIL, DESERT_WELL, LAVA_POOL, RAVINE, CAVE, END_GATEWAY,
-                 BURIED_TREASURE, NETHER_FOSSIL, ICE_CAVES, ICE_CREVASSE -> true;
+                 BURIED_TREASURE, NETHER_FOSSIL, ICE_CREVASSE -> true;
             default -> false;
         };
     }
@@ -880,7 +877,7 @@ public final class StructureCalculator {
         int originChunkZ = originZ >> 4;
         int radiusChunks = maxSearchRadiusBlocks >> 4;
 
-        if (type == StructureType.ICE_CAVES || type == StructureType.ICE_CREVASSE) {
+        if (type == StructureType.ICE_CREVASSE) {
             return IceCaveLocator.findNearest(worldSeed, type, originX, originZ, maxSearchRadiusBlocks);
         }
 

@@ -29,6 +29,7 @@ public final class SeedConfigManager {
     private static Map<String, Long> serverSeeds = new HashMap<>();
     private static long lastManualSeed = 0L;
     private static Set<String> enabledFeatures = null;
+    private static Set<String> enabledBiomes = new java.util.LinkedHashSet<>();
     private static volatile Set<StructureType> cachedEnabledSet = null;
     private static boolean minimapEnabled = true;
     private static volatile double mapZoom = DEFAULT_MAP_ZOOM;
@@ -63,6 +64,7 @@ public final class SeedConfigManager {
                 if (data.enabledFeatures != null) {
                     enabledFeatures = new HashSet<>(data.enabledFeatures);
                 }
+                enabledBiomes = data.enabledBiomes != null ? new java.util.LinkedHashSet<>(data.enabledBiomes) : new java.util.LinkedHashSet<>();
                 minimapEnabled = data.minimapEnabled;
                 mapZoom = clampMapZoom(data.mapZoom);
                 savedMapZoom = mapZoom;
@@ -87,6 +89,7 @@ public final class SeedConfigManager {
             data.serverSeeds = serverSeeds;
             data.lastManualSeed = lastManualSeed;
             data.enabledFeatures = enabledFeatures;
+            data.enabledBiomes = enabledBiomes;
             data.minimapEnabled = minimapEnabled;
             data.mapZoom = mapZoom;
 
@@ -186,6 +189,19 @@ public final class SeedConfigManager {
         save();
     }
 
+    /** Biomes picked in the Features drawer's Biome dropdown, by id without the {@code minecraft:} prefix. */
+    public static synchronized Set<String> getEnabledBiomes() {
+        if (enabledFeatures == null) {
+            load();
+        }
+        return Collections.unmodifiableSet(new java.util.LinkedHashSet<>(enabledBiomes));
+    }
+
+    public static synchronized void saveEnabledBiomes(Set<String> biomes) {
+        enabledBiomes = new java.util.LinkedHashSet<>(biomes);
+        save();
+    }
+
     public static boolean isMinimapEnabled() {
         return minimapEnabled;
     }
@@ -233,6 +249,8 @@ public final class SeedConfigManager {
         Map<String, Long> serverSeeds = new HashMap<>();
         long lastManualSeed = 0L;
         Set<String> enabledFeatures = null;
+        /** Biome ids (without namespace) picked in the Biome dropdown; absent in configs written before #33. */
+        Set<String> enabledBiomes = null;
         boolean minimapEnabled = true;
         double mapZoom = DEFAULT_MAP_ZOOM;
     }

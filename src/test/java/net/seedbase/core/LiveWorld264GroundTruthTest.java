@@ -413,7 +413,7 @@ class LiveWorld264GroundTruthTest {
             if (t.getDimension() != dim) continue;
             switch (t) {
                 case BIOME, SLIME_CHUNK, IRON_VEIN, COPPER_VEIN, DUNGEON, GOLDEN_APPLE, RAVINE, CAVE,
-                     AMETHYST_GEODE, FOSSIL, DESERT_WELL, LAVA_POOL, END_GATEWAY, ICE_CAVES, ICE_CREVASSE -> {
+                     AMETHYST_GEODE, FOSSIL, DESERT_WELL, LAVA_POOL, END_GATEWAY, ICE_CREVASSE -> {
                 }
                 default -> list.add(t);
             }

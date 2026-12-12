@@ -34,7 +34,11 @@ import java.util.function.BooleanSupplier;
  * sees for every neighbour that has not been decorated yet.
  */
 final class IceCaveLocator {
-    /** Ice Caves pins are emitted per cell of CELL_CHUNKS x CELL_CHUNKS chunks. */
+    /**
+     * The map shows Ice Caves through the Biome dropdown (BiomeLocator, same result as /locate biome). This
+     * class keeps one internal ice caves marker per cell of CELL_CHUNKS x CELL_CHUNKS chunks only to decide
+     * which chunks can hold an Ice Crevasse.
+     */
     static final int CELL_CHUNKS = 4;
     /**
      * Upper bound for the temperature noise where ice caves can win the climate lookup. Over a million
@@ -158,7 +162,7 @@ final class IceCaveLocator {
     }
 
     /**
-     * Nearest Ice Caves pin or Ice Crevasse to a point. Cells are searched ring by ring outwards (each ring
+     * Nearest Ice Crevasse to a point. Cells are searched ring by ring outwards (each ring
      * in parallel) and the search stops once no unsearched cell can be closer than the best hit.
      */
     static StructureCalculator.StructureLocation findNearest(
@@ -180,9 +184,8 @@ final class IceCaveLocator {
                 }
             }
             List<StructureCalculator.StructureLocation> hits = ring.parallelStream()
-                    .flatMap(c -> (type == StructureType.ICE_CAVES
-                            ? cellPins(sim, c[0], c[1])
-                            : sim.cellMayHaveIceCaves(c[0], c[1]) ? crevassesInCell(sim, c[0], c[1]) : List.<StructureCalculator.StructureLocation>of()
+                    .flatMap(c -> (sim.cellMayHaveIceCaves(c[0], c[1])
+                            ? crevassesInCell(sim, c[0], c[1]) : List.<StructureCalculator.StructureLocation>of()
                     ).stream())
                     .toList();
             for (StructureCalculator.StructureLocation l : hits) {
@@ -292,7 +295,7 @@ final class IceCaveLocator {
             return List.of();
         }
         return List.of(new StructureCalculator.StructureLocation(
-                StructureType.ICE_CAVES, pin.getX(), pin.getY(), pin.getZ(),
+                StructureType.BIOME, pin.getX(), pin.getY(), pin.getZ(),
                 SectionPos.blockToSectionCoord(pin.getX()), SectionPos.blockToSectionCoord(pin.getZ())
         ));
     }
