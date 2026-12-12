@@ -208,6 +208,41 @@ public final class BiomeLocator {
         return best == Long.MAX_VALUE ? -1 : (int) Math.round(Math.sqrt(best));
     }
 
+    /**
+     * Whether {@code origin} is on an island, read like the map: a land biome there, and an ocean biome reached
+     * within {@code radius} blocks along each of 16 directions (rivers do not count as sea). Returns the furthest
+     * of those 16 distances to the sea, or -1 when it is not an island (#68).
+     */
+    public static int islandRadius(long seed, BlockPos origin, int radius, BooleanSupplier cancelled) {
+        Sources sources = borrow(seed, StructureType.Dimension.OVERWORLD);
+        if (sources == null) return -1;
+        NoiseBiomeResolver resolver = sources.source().createCachingResolver(sources.randomState());
+        BiomeManager fuzzy = new BiomeManager(resolver::getNoiseBiome, BiomeManager.obfuscateSeed(seed));
+        int y = WorldTerrainProvider.tileBiomeY(StructureType.Dimension.OVERWORLD);
+        if (isSea(fuzzy.getBiome(new BlockPos(origin.getX(), y, origin.getZ())))) return -1;
+        int furthest = 0;
+        for (int dir = 0; dir < 16; dir++) {
+            if (cancelled.getAsBoolean()) return -1;
+            double angle = dir * Math.PI / 8;
+            int reached = -1;
+            for (int d = 8; d <= radius; d += 8) {
+                int x = origin.getX() + (int) Math.round(Math.cos(angle) * d);
+                int z = origin.getZ() + (int) Math.round(Math.sin(angle) * d);
+                if (isSea(fuzzy.getBiome(new BlockPos(x, y, z)))) {
+                    reached = d;
+                    break;
+                }
+            }
+            if (reached < 0) return -1;
+            furthest = Math.max(furthest, reached);
+        }
+        return furthest;
+    }
+
+    private static boolean isSea(Holder<Biome> biome) {
+        return biome.unwrapKey().map(k -> k.identifier().getPath().contains("ocean")).orElse(false);
+    }
+
     /** A biome pin: the biome and the block {@code /locate biome} reports for its patch. */
     public record BiomePin(BiomeEntry biome, BlockPos pos) {}
 
