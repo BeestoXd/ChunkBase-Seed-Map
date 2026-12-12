@@ -19,8 +19,10 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumMap;
 import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -133,9 +135,21 @@ public class SeedMapScreen extends Screen {
         return t;
     });
     private static final AtomicBoolean BIOME_LOCATE_RUNNING = new AtomicBoolean(false);
-    /** One pin per biome picked in the Biome dropdown, at what /locate biome prints from {@link #biomeLocateOrigin}. */
+    /**
+     * Pins of the biomes picked in the Biome dropdown, one per patch on and around the screen, each where
+     * /locate biome points from {@link #biomeLocateOrigin} (see BiomeLocator#locateAll).
+     */
     private volatile List<StructureLocation> biomePins = Collections.emptyList();
+    private volatile StructureType.Dimension biomePinsDimension = null;
+    /** Search the pins on screen came from, or the one running. */
     private volatile String biomePinsKey = null;
+    /** Search the current view needs; a running search that no longer matches stops early. */
+    private volatile String biomePinsWantedKey = null;
+    private static volatile long biomeLocateStartMs = 0L;
+    /** Biome pins cost one noise lookup per 32 blocks squared on screen, so they stop at a 14 km view. */
+    private static final long BIOME_PIN_MAX_CHUNKS = REGIONAL_FEATURE_MAX_CHUNKS;
+    /** Extra blocks searched around the screen, so a patch cut by the screen edge keeps its pin while panning. */
+    private static final int BIOME_PIN_MARGIN = 1024;
 
     private static final int DRAWER_WIDTH = 340;
 
@@ -463,14 +477,16 @@ public class SeedMapScreen extends Screen {
 
     /**
      * Where {@code /locate biome} would start from: the player's block when the map shows the player's
-     * dimension, otherwise the map centre at Y 64.
+     * dimension, otherwise the player's X and Z at Y 64 in the dimension shown (0 64 0 without a player).
+     * It stays put while the map pans, so the pins don't shift.
      */
     private net.minecraft.core.BlockPos biomeLocateOrigin() {
         Minecraft client = Minecraft.getInstance();
-        if (client.player != null && playerDimension(client) == currentDimension) {
-            return net.minecraft.core.BlockPos.containing(client.player.position());
+        if (client.player == null) {
+            return new net.minecraft.core.BlockPos(0, 64, 0);
         }
-        return new net.minecraft.core.BlockPos((int) Math.floor(centerX), 64, (int) Math.floor(centerZ));
+        net.minecraft.core.BlockPos feet = net.minecraft.core.BlockPos.containing(client.player.position());
+        return playerDimension(client) == currentDimension ? feet : new net.minecraft.core.BlockPos(feet.getX(), 64, feet.getZ());
     }
 
     private static StructureType.Dimension playerDimension(Minecraft client) {
@@ -481,40 +497,64 @@ public class SeedMapScreen extends Screen {
         };
     }
 
-    /** Recomputes the biome pins off the render thread whenever seed, dimension, picked biomes or origin change. */
-    private void updateBiomePins(long seed) {
+    private List<BiomeLocator.BiomeEntry> wantedBiomes() {
         List<BiomeLocator.BiomeEntry> wanted = new ArrayList<>();
         for (BiomeLocator.BiomeEntry b : BiomeLocator.biomes(currentDimension)) {
             if (enabledBiomes.contains(b.id())) wanted.add(b);
         }
-        if (seed == 0L || wanted.isEmpty()) {
+        return wanted;
+    }
+
+    /**
+     * Recomputes the biome pins off the render thread whenever seed, dimension, picked biomes, origin or the
+     * searched area change. The searched area moves in 512-block steps so small pans reuse the last result.
+     */
+    private void updateBiomePins(long seed) {
+        List<BiomeLocator.BiomeEntry> wanted = wantedBiomes();
+        if (seed == 0L || wanted.isEmpty() || computeVisibleChunkArea() > BIOME_PIN_MAX_CHUNKS) {
             biomePins = Collections.emptyList();
             biomePinsKey = null;
+            biomePinsWantedKey = null;
             return;
         }
         net.minecraft.core.BlockPos origin = biomeLocateOrigin();
-        StringBuilder key = new StringBuilder().append(seed).append('|').append(currentDimension).append('|').append(origin.asLong());
+        int step = BiomeLocator.TILE_BLOCKS;
+        int minX = Math.floorDiv((int) Math.floor(centerX - (width / 2.0) / zoom) - BIOME_PIN_MARGIN, step) * step;
+        int maxX = Math.floorDiv((int) Math.ceil(centerX + (width / 2.0) / zoom) + BIOME_PIN_MARGIN, step) * step + step - 1;
+        int minZ = Math.floorDiv((int) Math.floor(centerZ - (height / 2.0) / zoom) - BIOME_PIN_MARGIN, step) * step;
+        int maxZ = Math.floorDiv((int) Math.ceil(centerZ + (height / 2.0) / zoom) + BIOME_PIN_MARGIN, step) * step + step - 1;
+        StringBuilder key = new StringBuilder().append(seed).append('|').append(currentDimension).append('|').append(origin.asLong())
+                .append('|').append(minX).append(',').append(minZ).append(',').append(maxX).append(',').append(maxZ);
         for (BiomeLocator.BiomeEntry b : wanted) key.append('|').append(b.id());
         String newKey = key.toString();
+        biomePinsWantedKey = newKey;
         if (newKey.equals(biomePinsKey) || !BIOME_LOCATE_RUNNING.compareAndSet(false, true)) {
             return;
         }
         biomePinsKey = newKey;
+        biomeLocateStartMs = System.currentTimeMillis();
+        StructureType.Dimension dimension = currentDimension;
         BIOME_LOCATE_WORKER.execute(() -> {
+            boolean done = false;
             try {
-                List<StructureLocation> pins = new ArrayList<>(wanted.size());
-                for (BiomeLocator.BiomeEntry b : wanted) {
-                    if (!newKey.equals(biomePinsKey)) return;
-                    BiomeLocator.locate(seed, b, origin).ifPresent(p -> pins.add(new StructureLocation(
-                            StructureType.BIOME, p.getX(), p.getY(), p.getZ(), p.getX() >> 4, p.getZ() >> 4,
-                            b.displayName(), b.icon())));
-                }
-                if (newKey.equals(biomePinsKey)) {
+                List<BiomeLocator.BiomePin> found = BiomeLocator.locateAll(seed, wanted, origin, minX, minZ, maxX, maxZ,
+                        () -> !newKey.equals(biomePinsWantedKey));
+                if (newKey.equals(biomePinsWantedKey)) {
+                    List<StructureLocation> pins = new ArrayList<>(found.size());
+                    for (BiomeLocator.BiomePin pin : found) {
+                        net.minecraft.core.BlockPos p = pin.pos();
+                        pins.add(new StructureLocation(StructureType.BIOME, p.getX(), p.getY(), p.getZ(), p.getX() >> 4, p.getZ() >> 4,
+                                pin.biome().displayName(), pin.biome().icon()));
+                    }
                     biomePins = List.copyOf(pins);
+                    biomePinsDimension = dimension;
+                    done = true;
                 }
-            } catch (Throwable t) {
-                biomePinsKey = null;
+            } catch (Throwable ignored) {
             } finally {
+                if (!done && newKey.equals(biomePinsKey)) {
+                    biomePinsKey = null;
+                }
                 BIOME_LOCATE_RUNNING.set(false);
             }
         });
@@ -640,10 +680,15 @@ public class SeedMapScreen extends Screen {
     private List<MapMarker> buildVisibleMarkers(long seed, long chunkArea) {
         List<StructureLocation> pins = biomePins;
         List<StructureLocation> source = cachedStructures;
-        if (!pins.isEmpty()) {
+        if (!pins.isEmpty() && biomePinsDimension == currentDimension) {
+            // Until a new search lands, drop pins of biomes switched off since the last one.
+            Set<String> shownBiomes = new HashSet<>();
+            for (BiomeLocator.BiomeEntry b : wantedBiomes()) shownBiomes.add(b.displayName());
             List<StructureLocation> both = new ArrayList<>(source.size() + pins.size());
             both.addAll(source);
-            both.addAll(pins);
+            for (StructureLocation pin : pins) {
+                if (shownBiomes.contains(pin.customName())) both.add(pin);
+            }
             source = both;
         }
         if (source.isEmpty()) {
@@ -859,7 +904,7 @@ public class SeedMapScreen extends Screen {
         return switch (type) {
             case BIOME, MANSION, STRONGHOLD, GOLDEN_APPLE -> Long.MAX_VALUE;
             case SLIME_CHUNK -> 32_768L;
-            case DUNGEON, IRON_VEIN, COPPER_VEIN, ICE_CREVASSE -> MICRO_FEATURE_MAX_CHUNKS;
+            case DUNGEON, IRON_VEIN, COPPER_VEIN -> MICRO_FEATURE_MAX_CHUNKS;
             case AMETHYST_GEODE, FOSSIL, NETHER_FOSSIL,
                  CAVE, RAVINE, LAVA_POOL -> DENSE_FEATURE_MAX_CHUNKS;
             // Desert wells cost far more per chunk than other structures, and mineshafts are too
@@ -954,6 +999,17 @@ public class SeedMapScreen extends Screen {
                 }
             }
         }
+        List<BiomeLocator.BiomeEntry> pickedBiomes = wantedBiomes();
+        if (!pickedBiomes.isEmpty() && chunkArea > BIOME_PIN_MAX_CHUNKS) {
+            hiddenCount++;
+            smallestHiddenLimit = Math.min(smallestHiddenLimit, BIOME_PIN_MAX_CHUNKS);
+            String name = pickedBiomes.size() == 1 ? pickedBiomes.get(0).displayName() : "Biomes";
+            if (firstHiddenName == null) {
+                firstHiddenName = name;
+            } else if (secondHiddenName == null) {
+                secondHiddenName = name;
+            }
+        }
 
         int minLeft = (!filterDrawerOpen && untrackButton != null && untrackButton.isVisible())
                 ? 118
@@ -964,10 +1020,12 @@ public class SeedMapScreen extends Screen {
         int availableW = maxRight - minLeft;
         if (availableW < 140) return;
 
-        boolean showScanBanner = structureComputing
-                && (System.currentTimeMillis() - structureComputeStartMs) >= SCAN_BANNER_DELAY_MS;
-        if (showScanBanner) {
-            String msg = "Scanning structures...";
+        long now = System.currentTimeMillis();
+        boolean showScanBanner = structureComputing && (now - structureComputeStartMs) >= SCAN_BANNER_DELAY_MS;
+        boolean showBiomeBanner = !showScanBanner && BIOME_LOCATE_RUNNING.get() && !pickedBiomes.isEmpty()
+                && (now - biomeLocateStartMs) >= SCAN_BANNER_DELAY_MS;
+        if (showScanBanner || showBiomeBanner) {
+            String msg = showScanBanner ? "Scanning structures..." : "Locating biomes...";
             int totalW = Math.min(availableW, font.width(msg) + 16);
             int barX = minLeft + Math.max(0, (availableW - totalW) / 2);
             int barY = 44;
@@ -1050,7 +1108,6 @@ public class SeedMapScreen extends Screen {
                     context.text(font, Component.literal((open ? "▼ " : "▶ ") + "§l" + item.label()), item.x() + 6, item.y() + 6, 0xFFE2EDF7, true);
                 }
                 case DRAWER_CATEGORY -> context.text(font, Component.literal("§b§l" + item.label()), item.x(), item.y(), 0xFF90CAF9, true);
-                case DRAWER_NOTE -> context.text(font, Component.literal(item.label()), item.x(), item.y(), 0xFF8B98A8, false);
                 case DRAWER_STRUCTURE, DRAWER_BIOME -> {
                     boolean active = item.kind() == DRAWER_STRUCTURE
                             ? enabledStructures.contains(item.type())
@@ -1083,7 +1140,6 @@ public class SeedMapScreen extends Screen {
     private static final int DRAWER_CATEGORY = 2;
     private static final int DRAWER_STRUCTURE = 3;
     private static final int DRAWER_BIOME = 4;
-    private static final int DRAWER_NOTE = 5;
     private static final int PILL_WIDTH = 100;
     private static final int PILL_HEIGHT = 22;
 
@@ -1126,8 +1182,6 @@ public class SeedMapScreen extends Screen {
                 "Biomes: " + currentDimension.getDisplayName() + " (" + biomesOn + " on)", null, null));
         y += 26;
         if (biomesExpanded) {
-            items.add(new DrawerItem(DRAWER_NOTE, 12, y, 316, 10, "One pin per biome, where /locate biome points from you", null, null));
-            y += 16;
             int col = 0;
             for (BiomeLocator.BiomeEntry biome : biomes) {
                 items.add(new DrawerItem(DRAWER_BIOME, 10 + col * (PILL_WIDTH + 6), y, PILL_WIDTH, PILL_HEIGHT,
