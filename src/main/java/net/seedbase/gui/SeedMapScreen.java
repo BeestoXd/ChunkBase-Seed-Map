@@ -1973,6 +1973,11 @@ public class SeedMapScreen extends Screen {
             selectedStructure = null;
             return true;
         }
+        // Escape closes the Features drawer first; the next Escape closes the map.
+        if (key == com.mojang.blaze3d.platform.InputConstants.KEY_ESCAPE && filterDrawerOpen) {
+            filterDrawerOpen = false;
+            return true;
+        }
 
         double panSpeed = 64.0 / zoom;
 
