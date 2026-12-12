@@ -91,7 +91,13 @@ class FeatureAndCacheParity264Test {
         assertEquals(3, StructureDiskCache.getLocatorVersion(StructureType.AMETHYST_GEODE));
         assertEquals(3, StructureDiskCache.getLocatorVersion(StructureType.IRON_VEIN));
         assertEquals(3, StructureDiskCache.getLocatorVersion(StructureType.COPPER_VEIN));
-        assertEquals(3, StructureDiskCache.getLocatorVersion(StructureType.OCEAN_RUIN));
+        // Kind names (#64, #66): zombie villages, igloo basements, ocean ruin size/cluster/temperature,
+        // coal and diamond fossils, surface and underground lava.
+        assertEquals(4, StructureDiskCache.getLocatorVersion(StructureType.OCEAN_RUIN));
+        assertEquals(3, StructureDiskCache.getLocatorVersion(StructureType.VILLAGE));
+        assertEquals(3, StructureDiskCache.getLocatorVersion(StructureType.IGLOO));
+        assertEquals(3, StructureDiskCache.getLocatorVersion(StructureType.FOSSIL));
+        assertEquals(3, StructureDiskCache.getLocatorVersion(StructureType.LAVA_POOL));
         assertEquals(3, StructureDiskCache.getLocatorVersion(StructureType.END_GATEWAY));
     }
 

@@ -60,11 +60,10 @@ public final class SeedFinder {
 
         /** Whether a found structure is of the kind this condition asks for. */
         boolean accepts(StructureCalculator.StructureLocation loc) {
-            if (variant == null || structure != StructureType.VILLAGE) return true;
+            if (variant == null) return true;
             String name = loc.displayName();
-            if ("zombie".equals(variant)) return VillageLocator.isZombieVillageName(name);
-            for (String[] v : VillageLocator.variantNames()) {
-                if (v[0].equals(variant)) return name != null && name.endsWith(v[1]);
+            for (Variant v : variantsOf(structure)) {
+                if (v.id().equals(variant)) return name != null && v.matches().test(name);
             }
             return false;
         }
@@ -77,24 +76,71 @@ public final class SeedFinder {
         /** Rough cost rank, so cheap checks run first and expensive ones only on seeds that got that far. */
         int cost() {
             if (kind == Kind.BIOME) return radius == 0 ? 0 : 1 + radius / 500;
-            return 10 + radius / 250 + (SLOW_STRUCTURES.contains(structure) ? 20 : 0);
+            return 10 + radius / 250 + (SLOW_STRUCTURES.contains(structure) ? 20 : 0) + (isSlow(structure) ? 100 : 0);
         }
     }
 
-    /** One kind of a structure, offered in the finder's structure list. */
-    public record Variant(String id, String label, net.minecraft.resources.Identifier icon) {}
+    /** One kind of a structure, offered in the finder's structure list, told apart by the located name. */
+    public record Variant(String id, String label, net.minecraft.resources.Identifier icon,
+                          java.util.function.Predicate<String> matches) {}
+
+    private static net.minecraft.resources.Identifier icon(String file) {
+        return net.minecraft.resources.Identifier.fromNamespaceAndPath("seedbase", "textures/icons/" + file);
+    }
+
+    private static Variant named(String id, String label, net.minecraft.resources.Identifier icon, String exactName) {
+        return new Variant(id, label, icon, exactName::equals);
+    }
 
     /**
-     * The kinds a structure comes in that the locators tell apart: the village biome kinds and abandoned
-     * (zombie) villages. Empty for structures without kinds.
+     * The kinds a structure comes in that the locators tell apart (#64, #66): village biome kinds and zombie
+     * villages, dungeon spawners, igloos with or without a basement, ocean ruin size, cluster and temperature,
+     * coal and diamond fossils, surface and underground lava, and ore vein sizes. Empty for the rest.
      */
     public static List<Variant> variantsOf(StructureType type) {
-        if (type != StructureType.VILLAGE) return List.of();
         List<Variant> out = new ArrayList<>();
-        for (String[] v : VillageLocator.variantNames()) {
-            out.add(new Variant(v[0], v[1], VillageLocator.variantIcon(v[0])));
+        switch (type) {
+            case VILLAGE -> {
+                for (String[] v : VillageLocator.variantNames()) {
+                    String suffix = v[1];
+                    out.add(new Variant(v[0], v[1], VillageLocator.variantIcon(v[0]), name -> name.endsWith(suffix)));
+                }
+                out.add(new Variant("zombie", "Zombie Village", VillageLocator.ZOMBIE_ICON, VillageLocator::isZombieVillageName));
+            }
+            case DUNGEON -> {
+                out.add(named("zombie", "Zombie Dungeon", icon("dungeon-zombie-icon.png"), "Dungeon (Zombie)"));
+                out.add(named("skeleton", "Skeleton Dungeon", icon("dungeon-skeleton-icon.png"), "Dungeon (Skeleton)"));
+                out.add(named("spider", "Spider Dungeon", icon("dungeon-spider-icon.png"), "Dungeon (Spider)"));
+            }
+            case IGLOO -> {
+                out.add(named("basement", "Igloo With Basement", type.getIconTexture(), SurfaceAndOceanLocators.IGLOO_WITH_BASEMENT));
+                out.add(named("no_basement", "Igloo Without Basement", type.getIconTexture(), SurfaceAndOceanLocators.IGLOO_WITHOUT_BASEMENT));
+            }
+            case OCEAN_RUIN -> {
+                out.add(new Variant("large", "Large Ocean Ruins", type.getIconTexture(), name -> name.contains("(large")));
+                out.add(new Variant("small", "Small Ocean Ruins", type.getIconTexture(), name -> name.contains("(small")));
+                out.add(new Variant("cluster", "Ocean Ruins with Cluster", type.getIconTexture(), name -> name.contains(", cluster")));
+                out.add(new Variant("warm", "Warm Ocean Ruins", type.getIconTexture(), name -> name.startsWith("Warm ")));
+                out.add(new Variant("cold", "Cold Ocean Ruins", type.getIconTexture(), name -> name.startsWith("Cold ")));
+            }
+            case FOSSIL -> {
+                out.add(named("diamond", "Diamond Fossil", type.getIconTexture(), WorldFeatureLocator.DIAMOND_FOSSIL));
+                out.add(named("coal", "Coal Fossil", type.getIconTexture(), WorldFeatureLocator.COAL_FOSSIL));
+            }
+            case LAVA_POOL -> {
+                out.add(named("underground", "Underground Lava Lake", type.getIconTexture(), WorldFeatureLocator.UNDERGROUND_LAVA_LAKE));
+                out.add(named("surface", "Surface Lava Pool", type.getIconTexture(), WorldFeatureLocator.SURFACE_LAVA_POOL));
+            }
+            case IRON_VEIN, COPPER_VEIN -> {
+                String base = type.getDisplayName();
+                out.add(new Variant("small", "Small " + base, type.getIconTexture(), name -> name.endsWith("(small)")));
+                out.add(new Variant("medium_plus", "Medium+ " + base, type.getIconTexture(),
+                        name -> name.endsWith("(medium)") || name.endsWith("(large)")));
+                out.add(new Variant("large", "Large " + base, type.getIconTexture(), name -> name.endsWith("(large)")));
+            }
+            default -> {
+            }
         }
-        out.add(new Variant("zombie", "Zombie Village", VillageLocator.ZOMBIE_ICON));
         return List.copyOf(out);
     }
 
@@ -109,14 +155,24 @@ public final class SeedFinder {
             StructureType.OCEAN_RUIN, StructureType.MONUMENT, StructureType.FOSSIL, StructureType.DESERT_WELL);
 
     /**
-     * Overworld structures the finder can look for. Features that need a full decoration replay per chunk
-     * (dungeons, golden apples, ore veins, caves, ravines, lava pools, geodes) take seconds to a minute per
-     * seed and are left out.
+     * Features that need the chunk's terrain carved or its decoration replayed: from about half a second per
+     * seed at 250 blocks (ore veins, geodes, ravines, lava) to several seconds (caves) and longer (dungeons, at
+     * least 5 s even at 100 blocks). Offered, marked slow in the list, and always checked last.
+     */
+    private static final Set<StructureType> HEAVY = EnumSet.of(StructureType.DUNGEON, StructureType.CAVE,
+            StructureType.RAVINE, StructureType.LAVA_POOL, StructureType.IRON_VEIN, StructureType.COPPER_VEIN,
+            StructureType.AMETHYST_GEODE);
+
+    public static boolean isSlow(StructureType type) {
+        return HEAVY.contains(type);
+    }
+
+    /**
+     * Overworld structures the finder can look for. Golden apple chests take over a minute per seed and are
+     * left out; the features in {@link #isSlow} are offered but slow.
      */
     public static List<StructureType> searchableStructures() {
-        Set<StructureType> excluded = EnumSet.of(StructureType.BIOME, StructureType.GOLDEN_APPLE, StructureType.DUNGEON,
-                StructureType.IRON_VEIN, StructureType.COPPER_VEIN, StructureType.CAVE, StructureType.RAVINE,
-                StructureType.LAVA_POOL, StructureType.AMETHYST_GEODE);
+        Set<StructureType> excluded = EnumSet.of(StructureType.BIOME, StructureType.GOLDEN_APPLE);
         List<StructureType> out = new ArrayList<>();
         for (StructureType type : StructureType.values()) {
             if (type.getDimension() == StructureType.Dimension.OVERWORLD && !excluded.contains(type)) {
@@ -169,8 +225,8 @@ public final class SeedFinder {
                 int distance;
                 if (c.kind() == Kind.BIOME) {
                     distance = BiomeLocator.nearestWithin(seed, c.biome(), spawn, c.radius(), cancelled);
-                } else if (c.variant() != null) {
-                    distance = nearestOfKind(seed, c, spawn);
+                } else if (c.structure() != StructureType.STRONGHOLD && c.structure() != StructureType.SLIME_CHUNK) {
+                    distance = nearestOfKind(seed, c, spawn, cancelled);
                 } else {
                     StructureCalculator.StructureLocation loc =
                             StructureCalculator.findNearest(seed, c.structure(), spawn.getX(), spawn.getZ(), c.radius());
@@ -187,22 +243,31 @@ public final class SeedFinder {
     }
 
     /**
-     * Distance to the nearest structure of the condition's kind within its radius, or -1. The nearest
-     * structure of the type may be another kind while one of the right kind sits further out, so every
-     * structure in the radius is looked at.
+     * Distance to the nearest structure of the condition's kind within its radius, or -1. Searches squares
+     * around spawn that double in size (4, 8, 16... chunks) and stops once the nearest match is closer than
+     * any chunk outside the square, so a match near spawn is found without scanning the whole radius, and a
+     * stop request is noticed between and inside squares. The nearest structure of the type may be another
+     * kind while one of the right kind sits further out, so matches are filtered before picking the nearest.
      */
-    private static int nearestOfKind(long seed, Condition c, BlockPos spawn) {
-        int r = (c.radius() >> 4) + 1;
+    private static int nearestOfKind(long seed, Condition c, BlockPos spawn, BooleanSupplier cancelled) {
         int cx = spawn.getX() >> 4, cz = spawn.getZ() >> 4;
-        List<StructureCalculator.StructureLocation> found = StructureCalculator.findStructuresInRegion(
-                seed, c.structure().getDimension(), cx - r, cz - r, cx + r, cz + r, List.of(c.structure()));
-        long best = Long.MAX_VALUE;
-        for (StructureCalculator.StructureLocation loc : found) {
-            if (loc.type() != c.structure() || !c.accepts(loc)) continue;
-            long d = loc.horizontalDistanceTo(spawn.getX(), spawn.getZ());
-            if (d <= c.radius() && d < best) best = d;
+        int maxRing = (c.radius() >> 4) + 1;
+        for (int ring = Math.min(4, maxRing); ; ring = Math.min(maxRing, ring * 2)) {
+            if (cancelled.getAsBoolean()) return -1;
+            List<StructureCalculator.StructureLocation> found = StructureCalculator.findStructuresInRegion(
+                    seed, c.structure().getDimension(), cx - ring, cz - ring, cx + ring, cz + ring,
+                    List.of(c.structure()), cancelled);
+            long best = Long.MAX_VALUE;
+            for (StructureCalculator.StructureLocation loc : found) {
+                if (loc.type() != c.structure() || !c.accepts(loc)) continue;
+                long d = loc.horizontalDistanceTo(spawn.getX(), spawn.getZ());
+                if (d <= c.radius() && d < best) best = d;
+            }
+            // Every chunk outside this square is at least (ring - 1) chunks from the spawn chunk.
+            long guaranteed = Math.max(0, (ring - 1) * 16L);
+            if (best != Long.MAX_VALUE && (best <= guaranteed || ring >= maxRing)) return (int) best;
+            if (ring >= maxRing) return -1;
         }
-        return best == Long.MAX_VALUE ? -1 : (int) best;
     }
 
     /** A running or finished search. Only one runs at a time; starting a new one stops the previous. */

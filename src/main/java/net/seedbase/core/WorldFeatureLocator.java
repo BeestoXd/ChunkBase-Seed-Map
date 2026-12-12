@@ -44,6 +44,11 @@ final class WorldFeatureLocator {
     private static final int MAX_CACHED_CHUNKS = 1024;
     private static final int BIT_GEODE = 1;
     private static final int BIT_FOSSIL = 2;
+    public static final String COAL_FOSSIL = "Coal Fossil";
+    public static final String DIAMOND_FOSSIL = "Diamond Fossil";
+    /** lake_lava_surface and lake_lava_underground. */
+    public static final String SURFACE_LAVA_POOL = "Surface Lava Pool";
+    public static final String UNDERGROUND_LAVA_LAKE = "Underground Lava Lake";
     private static final int BIT_WELL = 4;
     private static final int BIT_LAVA = 8;
 
@@ -161,8 +166,9 @@ final class WorldFeatureLocator {
                 }
                 if ((mc.mask & BIT_FOSSIL) != 0) {
                     buf.clear();
-                    locateFossil(ctx, biomeMgr, blockLookup, blocks, rand, decSeed, cctx.idxFossilUpper, 0, 319, stepUnderground, originX, originZ, cx, cz, buf);
-                    locateFossil(ctx, biomeMgr, blockLookup, blocks, rand, decSeed, cctx.idxFossilLower, -64, -8, stepUnderground, originX, originZ, cx, cz, buf);
+                    // fossil_upper places fossil_coal and fossil_lower places fossil_diamonds (#66).
+                    locateFossil(ctx, biomeMgr, blockLookup, blocks, rand, decSeed, cctx.idxFossilUpper, 0, 319, stepUnderground, originX, originZ, cx, cz, buf, COAL_FOSSIL);
+                    locateFossil(ctx, biomeMgr, blockLookup, blocks, rand, decSeed, cctx.idxFossilLower, -64, -8, stepUnderground, originX, originZ, cx, cz, buf, DIAMOND_FOSSIL);
                     commitCache(FOSSIL_CACHE, mc.key, buf, results);
                 }
                 if ((mc.mask & BIT_WELL) != 0) {
@@ -338,7 +344,8 @@ final class WorldFeatureLocator {
             int originZ,
             int cx,
             int cz,
-            List<StructureCalculator.StructureLocation> out
+            List<StructureCalculator.StructureLocation> out,
+            String name
     ) {
         rand.setFeatureSeed(decSeed, featIdx, stepOrd);
         if (rand.nextFloat() >= 1.0f / 64.0f) return;
@@ -405,7 +412,7 @@ final class WorldFeatureLocator {
 
         BlockPos center = bb.getCenter();
         out.add(new StructureCalculator.StructureLocation(
-                StructureType.FOSSIL, center.getX(), center.getY(), center.getZ(), cx, cz
+                StructureType.FOSSIL, center.getX(), center.getY(), center.getZ(), cx, cz, name
         ));
     }
 
@@ -543,7 +550,7 @@ final class WorldFeatureLocator {
         if (!checkLakePlacement(ctx, blocks, rand, wx, wy, wz)) return false;
 
         out.add(new StructureCalculator.StructureLocation(
-                StructureType.LAVA_POOL, wx, wy, wz, cx, cz
+                StructureType.LAVA_POOL, wx, wy, wz, cx, cz, SURFACE_LAVA_POOL
         ));
         return true;
     }
@@ -603,7 +610,7 @@ final class WorldFeatureLocator {
         if (!checkLakePlacement(ctx, blocks, rand, wx, y, wz)) return;
 
         out.add(new StructureCalculator.StructureLocation(
-                StructureType.LAVA_POOL, wx, y, wz, cx, cz
+                StructureType.LAVA_POOL, wx, y, wz, cx, cz, UNDERGROUND_LAVA_LAKE
         ));
     }
 
