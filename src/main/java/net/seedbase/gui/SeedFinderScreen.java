@@ -174,25 +174,43 @@ public final class SeedFinderScreen extends Screen {
         int next = radii[(at + 1) % radii.length];
         if (c.kind() == SeedFinder.Kind.STRUCTURE && next == 0) next = radii[1];
         CONDITIONS.set(index, c.kind() == SeedFinder.Kind.STRUCTURE
-                ? SeedFinder.Condition.structure(c.structure(), next)
+                ? SeedFinder.Condition.structure(c.structure(), c.variant(), next)
                 : SeedFinder.Condition.biome(c.biome(), next));
         rebuildWidgets();
     }
 
+    /** A structure pick: the type and, for structures with kinds, the kind (null for any). */
+    private record StructurePick(StructureType type, String variant) {}
+
     private void pickTarget(int index) {
         SeedFinder.Condition c = CONDITIONS.get(index);
         if (c.kind() == SeedFinder.Kind.STRUCTURE) {
-            List<StructureType> types = SeedFinder.searchableStructures();
-            List<String> labels = new ArrayList<>();
-            for (StructureType t : types) labels.add(t.getDisplayName());
-            minecraft.setScreenAndShow(new SeedFinderPickScreen(this, "Pick a structure", labels, picked ->
-                    CONDITIONS.set(index, SeedFinder.Condition.structure(types.get(picked), c.radius()))));
+            List<SeedFinderPickScreen.Option> options = new ArrayList<>();
+            for (StructureType t : SeedFinder.searchableStructures()) {
+                List<SeedFinder.Variant> variants = SeedFinder.variantsOf(t);
+                if (variants.isEmpty()) {
+                    options.add(SeedFinderPickScreen.Option.leaf(t.getDisplayName(), t.getIconTexture(), new StructurePick(t, null)));
+                    continue;
+                }
+                List<SeedFinderPickScreen.Option> kinds = new ArrayList<>();
+                kinds.add(SeedFinderPickScreen.Option.leaf(t.getDisplayName() + " (any)", t.getIconTexture(), new StructurePick(t, null)));
+                for (SeedFinder.Variant v : variants) {
+                    kinds.add(SeedFinderPickScreen.Option.leaf(v.label(), v.icon(), new StructurePick(t, v.id())));
+                }
+                options.add(SeedFinderPickScreen.Option.group(t.getDisplayName(), t.getIconTexture(), kinds));
+            }
+            minecraft.setScreenAndShow(new SeedFinderPickScreen(this, "Pick a structure", options,
+                    new StructurePick(c.structure(), c.variant()), picked -> {
+                        StructurePick pick = (StructurePick) picked;
+                        CONDITIONS.set(index, SeedFinder.Condition.structure(pick.type(), pick.variant(), c.radius()));
+                    }));
         } else {
-            List<BiomeLocator.BiomeEntry> biomes = BiomeLocator.biomes(StructureType.Dimension.OVERWORLD);
-            List<String> labels = new ArrayList<>();
-            for (BiomeLocator.BiomeEntry b : biomes) labels.add(b.displayName());
-            minecraft.setScreenAndShow(new SeedFinderPickScreen(this, "Pick a biome", labels, picked ->
-                    CONDITIONS.set(index, SeedFinder.Condition.biome(biomes.get(picked), c.radius()))));
+            List<SeedFinderPickScreen.Option> options = new ArrayList<>();
+            for (BiomeLocator.BiomeEntry b : BiomeLocator.biomes(StructureType.Dimension.OVERWORLD)) {
+                options.add(SeedFinderPickScreen.Option.leaf(b.displayName(), b.icon(), b));
+            }
+            minecraft.setScreenAndShow(new SeedFinderPickScreen(this, "Pick a biome", options, c.biome(), picked ->
+                    CONDITIONS.set(index, SeedFinder.Condition.biome((BiomeLocator.BiomeEntry) picked, c.radius()))));
         }
     }
 

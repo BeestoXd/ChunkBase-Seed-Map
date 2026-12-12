@@ -31,17 +31,42 @@ public final class SeedFinder {
     /** Distances a condition can ask for, in blocks from spawn; 0 means "at spawn" and is offered for biomes only. */
     public static final int[] RADII = {0, 100, 250, 500, 1000, 2000};
 
-    public record Condition(Kind kind, StructureType structure, BiomeLocator.BiomeEntry biome, int radius) {
+    /**
+     * A condition. For structures with kinds (see {@link #variantsOf}), {@code variant} narrows it to one kind,
+     * such as {@code "plains"} or {@code "zombie"} for villages; {@code null} accepts any kind.
+     */
+    public record Condition(Kind kind, StructureType structure, String variant, BiomeLocator.BiomeEntry biome, int radius) {
         public static Condition structure(StructureType type, int radius) {
-            return new Condition(Kind.STRUCTURE, type, null, Math.max(RADII[1], radius));
+            return structure(type, null, radius);
+        }
+
+        public static Condition structure(StructureType type, String variant, int radius) {
+            return new Condition(Kind.STRUCTURE, type, variant, null, Math.max(RADII[1], radius));
         }
 
         public static Condition biome(BiomeLocator.BiomeEntry biome, int radius) {
-            return new Condition(Kind.BIOME, null, biome, Math.max(0, radius));
+            return new Condition(Kind.BIOME, null, null, biome, Math.max(0, radius));
         }
 
         public String targetName() {
-            return kind == Kind.STRUCTURE ? structure.getDisplayName() : biome.displayName();
+            if (kind == Kind.BIOME) return biome.displayName();
+            if (variant != null) {
+                for (Variant v : variantsOf(structure)) {
+                    if (v.id().equals(variant)) return v.label();
+                }
+            }
+            return structure.getDisplayName();
+        }
+
+        /** Whether a found structure is of the kind this condition asks for. */
+        boolean accepts(StructureCalculator.StructureLocation loc) {
+            if (variant == null || structure != StructureType.VILLAGE) return true;
+            String name = loc.displayName();
+            if ("zombie".equals(variant)) return VillageLocator.isZombieVillageName(name);
+            for (String[] v : VillageLocator.variantNames()) {
+                if (v[0].equals(variant)) return name != null && name.endsWith(v[1]);
+            }
+            return false;
         }
 
         public String describe() {
@@ -54,6 +79,23 @@ public final class SeedFinder {
             if (kind == Kind.BIOME) return radius == 0 ? 0 : 1 + radius / 500;
             return 10 + radius / 250 + (SLOW_STRUCTURES.contains(structure) ? 20 : 0);
         }
+    }
+
+    /** One kind of a structure, offered in the finder's structure list. */
+    public record Variant(String id, String label, net.minecraft.resources.Identifier icon) {}
+
+    /**
+     * The kinds a structure comes in that the locators tell apart: the village biome kinds and abandoned
+     * (zombie) villages. Empty for structures without kinds.
+     */
+    public static List<Variant> variantsOf(StructureType type) {
+        if (type != StructureType.VILLAGE) return List.of();
+        List<Variant> out = new ArrayList<>();
+        for (String[] v : VillageLocator.variantNames()) {
+            out.add(new Variant(v[0], v[1], VillageLocator.variantIcon(v[0])));
+        }
+        out.add(new Variant("zombie", "Zombie Village", VillageLocator.ZOMBIE_ICON));
+        return List.copyOf(out);
     }
 
     /** One satisfied condition of a found seed: what was found and how far from spawn. */
@@ -127,6 +169,8 @@ public final class SeedFinder {
                 int distance;
                 if (c.kind() == Kind.BIOME) {
                     distance = BiomeLocator.nearestWithin(seed, c.biome(), spawn, c.radius(), cancelled);
+                } else if (c.variant() != null) {
+                    distance = nearestOfKind(seed, c, spawn);
                 } else {
                     StructureCalculator.StructureLocation loc =
                             StructureCalculator.findNearest(seed, c.structure(), spawn.getX(), spawn.getZ(), c.radius());
@@ -140,6 +184,25 @@ public final class SeedFinder {
         } finally {
             StructureDiskCache.endTransient(seed);
         }
+    }
+
+    /**
+     * Distance to the nearest structure of the condition's kind within its radius, or -1. The nearest
+     * structure of the type may be another kind while one of the right kind sits further out, so every
+     * structure in the radius is looked at.
+     */
+    private static int nearestOfKind(long seed, Condition c, BlockPos spawn) {
+        int r = (c.radius() >> 4) + 1;
+        int cx = spawn.getX() >> 4, cz = spawn.getZ() >> 4;
+        List<StructureCalculator.StructureLocation> found = StructureCalculator.findStructuresInRegion(
+                seed, c.structure().getDimension(), cx - r, cz - r, cx + r, cz + r, List.of(c.structure()));
+        long best = Long.MAX_VALUE;
+        for (StructureCalculator.StructureLocation loc : found) {
+            if (loc.type() != c.structure() || !c.accepts(loc)) continue;
+            long d = loc.horizontalDistanceTo(spawn.getX(), spawn.getZ());
+            if (d <= c.radius() && d < best) best = d;
+        }
+        return best == Long.MAX_VALUE ? -1 : (int) best;
     }
 
     /** A running or finished search. Only one runs at a time; starting a new one stops the previous. */

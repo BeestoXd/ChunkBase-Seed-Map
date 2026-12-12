@@ -77,7 +77,9 @@ final class JigsawStructureLocator {
             int blockX,
             int blockY,
             int blockZ,
-            String biomeId
+            String biomeId,
+            /** Path of the start piece's template, e.g. {@code village/plains/zombie/town_centers/plains_fountain_01}. */
+            String startTemplate
     ) {}
 
     static Optional<JigsawMatch> locateStartPiece(
@@ -227,7 +229,7 @@ final class JigsawStructureLocator {
         ).unwrapKey().map(k -> k.identifier().getPath()).orElse("");
 
         if (rule.validBiome().test(biomeId)) {
-            return Optional.of(new JigsawMatch(variant, centerX, checkY, centerZ, biomeId));
+            return Optional.of(new JigsawMatch(variant, centerX, checkY, centerZ, biomeId, single.getTemplateLocation().getPath()));
         }
         return Optional.empty();
     }
