@@ -35,7 +35,7 @@ Use the structured forms on the [GitHub Issue Tracker](https://github.com/Beesto
 <!-- contributing-prereqs:start -->
 - **JDK 25** or newer (Eclipse Temurin 25 is used in CI).
 - **Git** for cloning and branching.
-- Target stack configured via Gradle Wrapper: **Minecraft 26.4**, **Fabric Loader** `0.20.1` (minimum `>=0.16.0`), and **Fabric API** `0.169.3+26.4`.
+- Target stack configured via Gradle Wrapper: **Minecraft 26.4**, **Fabric Loader** `0.20.1` (minimum `>=0.16.0`), and **Fabric API** `0.169.4+26.4`.
 <!-- contributing-prereqs:end -->
 
 ### Clone & Build

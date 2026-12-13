@@ -61,7 +61,7 @@ Watch the full in-game demonstration on YouTube: [https://www.youtube.com/watch?
 
 <!-- requirements:start -->
 1. Install **Minecraft 26.4** with **Fabric Loader** `0.16.0` or newer (tested against `0.20.1`) and **Java 25** or newer.
-2. Download and place **Fabric API** (`0.169.3+26.4` or newer for Minecraft `26.4`) into your `.minecraft/mods` folder.
+2. Download and place **Fabric API** (`0.169.4+26.4` or newer for Minecraft `26.4`) into your `.minecraft/mods` folder.
 3. Download `seedbase-1.0.1.0.jar` from the [Releases page](https://github.com/BeestoXd/ChunkBase-Seed-Map/releases) and drop it into `.minecraft/mods`.
 4. Launch Minecraft, join a world, and press **`B`** to open the Seed Map.
 <!-- requirements:end -->
@@ -98,7 +98,7 @@ No. Automatic seed detection (`Get seed` in the GUI or `/seedbase scan`) only re
 
 ### Which Minecraft version, mod loader, and Java version are supported?
 <!-- faq-versions:start -->
-This release targets **Minecraft 26.4** running on **Fabric Loader** (`>=0.16.0`, tested against `0.20.1`) with **Fabric API** (`0.169.3+26.4`) and **Java 25+**. Forge, NeoForge, and Quilt are not directly supported.
+This release targets **Minecraft 26.4** running on **Fabric Loader** (`>=0.16.0`, tested against `0.20.1`) with **Fabric API** (`0.169.4+26.4`) and **Java 25+**. Forge, NeoForge, and Quilt are not directly supported.
 <!-- faq-versions:end -->
 
 ### Why do some structures stay hidden until I zoom in?
