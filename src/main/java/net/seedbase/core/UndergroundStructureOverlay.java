@@ -440,9 +440,22 @@ final class UndergroundStructureOverlay {
         START_CACHE.clear();
     }
 
+    /** Frees the registries and templates; the next search loads them again. Starts belong to them, so they go too. */
+    static void release() {
+        synchronized (UndergroundStructureOverlay.class) {
+            cachedEngine = null;
+            START_CACHE.clear();
+        }
+    }
+
     /** Full vanilla worldgen registries (placed features, biomes, noise settings) loaded from the built-in datapack. */
     static RegistryAccess.Frozen engineRegistryAccess() {
         return getEngine().registryAccess;
+    }
+
+    /** Vanilla structure templates from the same built-in datapack. */
+    static StructureTemplateManager engineTemplateManager() {
+        return getEngine().templateManager;
     }
 
     private static Engine getEngine() {

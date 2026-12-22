@@ -8,7 +8,6 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.util.RandomSource;
-import net.minecraft.world.flag.FeatureFlags;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.StructureManager;
@@ -22,7 +21,6 @@ import net.minecraft.world.level.biome.MultiNoiseBiomeSource;
 import net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterList;
 import net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterLists;
 import net.minecraft.world.level.biome.NoiseBiomeResolver;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.EntityBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -46,12 +44,8 @@ import net.minecraft.world.level.levelgen.placement.PlacementContext;
 import net.minecraft.world.level.levelgen.placement.PlacementModifier;
 import net.minecraft.world.level.levelgen.structure.Structure;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
-import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.ticks.ProtoChunkTicks;
 
-import java.lang.reflect.InvocationHandler;
-import java.lang.reflect.Method;
-import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumSet;
@@ -259,7 +253,7 @@ final class VanillaDecorationReplay {
      * Copies of terrain chunks that vanilla features read and write. Several chunks can be decorated in
      * turn on the same region, which is how a "neighbour decorated first" order is modelled.
      */
-    static final class Region {
+    static final class Region implements WorldgenLevelView.Backend {
         private final Engine engine;
         private final Map<Long, ProtoChunk> chunks = new HashMap<>();
         private final WorldGenLevel level;
@@ -268,10 +262,11 @@ final class VanillaDecorationReplay {
 
         private Region(Engine engine) {
             this.engine = engine;
-            this.level = createLevel();
+            this.level = WorldgenLevelView.create(this);
         }
 
-        ProtoChunk chunk(int cx, int cz) {
+        @Override
+        public ProtoChunk chunk(int cx, int cz) {
             long key = ChunkPos.pack(cx, cz);
             ProtoChunk c = chunks.get(key);
             if (c == null) {
@@ -286,21 +281,46 @@ final class VanillaDecorationReplay {
             return c;
         }
 
-        private boolean writable(int x, int z) {
+        @Override
+        public boolean writable(int x, int z) {
             int cx = SectionPos.blockToSectionCoord(x);
             int cz = SectionPos.blockToSectionCoord(z);
             return Math.abs(cx - decX) <= 1 && Math.abs(cz - decZ) <= 1;
         }
 
-        BlockState read(int x, int y, int z) {
-            if (y < MIN_Y || y >= MIN_Y + HEIGHT) {
-                return Blocks.VOID_AIR.defaultBlockState();
-            }
-            return chunk(SectionPos.blockToSectionCoord(x), SectionPos.blockToSectionCoord(z)).getBlockState(new BlockPos(x, y, z));
+        @Override
+        public int minY() {
+            return MIN_Y;
         }
 
-        BlockEntity blockEntity(BlockPos pos) {
-            return chunk(SectionPos.blockToSectionCoord(pos.getX()), SectionPos.blockToSectionCoord(pos.getZ())).getBlockEntity(pos);
+        @Override
+        public int height() {
+            return HEIGHT;
+        }
+
+        @Override
+        public int seaLevel() {
+            return engine.generator.getSeaLevel();
+        }
+
+        @Override
+        public long seed() {
+            return engine.seed;
+        }
+
+        @Override
+        public BiomeManager biomeManager() {
+            return engine.biomeManager;
+        }
+
+        @Override
+        public NoiseBiomeResolver biomes() {
+            return engine.resolver;
+        }
+
+        @Override
+        public RegistryAccess registries() {
+            return engine.ra;
         }
 
         /**
@@ -400,7 +420,8 @@ final class VanillaDecorationReplay {
             }
         }
 
-        private void setBlock(BlockPos p, BlockState st) {
+        @Override
+        public void setBlock(BlockPos p, BlockState st) {
             ProtoChunk c = chunk(SectionPos.blockToSectionCoord(p.getX()), SectionPos.blockToSectionCoord(p.getZ()));
             BlockPos pos = p.immutable();
             c.setBlockState(pos, st, 0);
@@ -414,130 +435,6 @@ final class VanillaDecorationReplay {
             } else {
                 c.removeBlockEntity(pos);
             }
-        }
-
-        private WorldGenLevel createLevel() {
-            RandomSource levelRandom = RandomSource.create(0L);
-            InvocationHandler handler = new InvocationHandler() {
-                @Override
-                public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
-                    switch (method.getName()) {
-                        case "getBlockState": {
-                            BlockPos p = (BlockPos) args[0];
-                            return read(p.getX(), p.getY(), p.getZ());
-                        }
-                        case "getFluidState": {
-                            BlockPos p = (BlockPos) args[0];
-                            return read(p.getX(), p.getY(), p.getZ()).getFluidState();
-                        }
-                        case "isStateAtPosition": {
-                            BlockPos p = (BlockPos) args[0];
-                            @SuppressWarnings("unchecked") Predicate<BlockState> pred = (Predicate<BlockState>) args[1];
-                            return pred.test(read(p.getX(), p.getY(), p.getZ()));
-                        }
-                        case "isFluidAtPosition": {
-                            BlockPos p = (BlockPos) args[0];
-                            @SuppressWarnings("unchecked") Predicate<FluidState> pred = (Predicate<FluidState>) args[1];
-                            return pred.test(read(p.getX(), p.getY(), p.getZ()).getFluidState());
-                        }
-                        case "setBlock": {
-                            BlockPos p = (BlockPos) args[0];
-                            if (!writable(p.getX(), p.getZ()) || p.getY() < MIN_Y || p.getY() >= MIN_Y + HEIGHT) return false;
-                            setBlock(p, (BlockState) args[1]);
-                            return true;
-                        }
-                        case "removeBlock":
-                        case "destroyBlock": {
-                            BlockPos p = (BlockPos) args[0];
-                            if (!writable(p.getX(), p.getZ())) return false;
-                            setBlock(p, read(p.getX(), p.getY(), p.getZ()).getFluidState().createLegacyBlock());
-                            return true;
-                        }
-                        case "ensureCanWrite": {
-                            BlockPos p = (BlockPos) args[0];
-                            return writable(p.getX(), p.getZ());
-                        }
-                        case "getChunk": {
-                            if (args[0] instanceof BlockPos p) {
-                                return chunk(SectionPos.blockToSectionCoord(p.getX()), SectionPos.blockToSectionCoord(p.getZ()));
-                            }
-                            return chunk((int) args[0], (int) args[1]);
-                        }
-                        case "getBlockEntity": {
-                            BlockPos p = (BlockPos) args[0];
-                            return blockEntity(p);
-                        }
-                        case "hasChunk":
-                        case "hasChunkAt":
-                        case "hasChunksAt":
-                            return true;
-                        case "scheduleTick":
-                            // Ticks only run after generation; they never change blocks during decoration.
-                            return null;
-                        case "getHeight": {
-                            if (args == null || args.length == 0) return HEIGHT;
-                            Heightmap.Types type = (Heightmap.Types) args[0];
-                            int x = (int) args[1];
-                            int z = (int) args[2];
-                            return chunk(SectionPos.blockToSectionCoord(x), SectionPos.blockToSectionCoord(z))
-                                    .getHeight(type, x & 15, z & 15) + 1;
-                        }
-                        case "getMinY":
-                            return MIN_Y;
-                        case "getSeaLevel":
-                            return engine.generator.getSeaLevel();
-                        case "getSeed":
-                            return engine.seed;
-                        case "getRandom":
-                            return levelRandom;
-                        case "getBiomeManager":
-                            return engine.biomeManager;
-                        case "getUncachedBiome": {
-                            return engine.biomeManager.getBiome(new BlockPos((int) args[0], (int) args[1], (int) args[2]));
-                        }
-                        case "getUncachedNoiseBiome":
-                        case "getNoiseBiome":
-                            return engine.resolver.getNoiseBiome((int) args[0], (int) args[1], (int) args[2]);
-                        case "registryAccess":
-                            return engine.ra;
-                        case "enabledFeatures":
-                            return FeatureFlags.VANILLA_SET;
-                        case "isClientSide":
-                            return false;
-                        case "lookup": {
-                            @SuppressWarnings({"rawtypes", "unchecked"}) ResourceKey key = (ResourceKey) args[0];
-                            return lookup(engine.ra, key);
-                        }
-                        case "hashCode":
-                            return System.identityHashCode(proxy);
-                        case "equals":
-                            return proxy == args[0];
-                        case "toString":
-                            return "SeedBaseReplayRegion[" + decX + "," + decZ + "]";
-                        default:
-                            if (method.isDefault()) {
-                                return InvocationHandler.invokeDefault(proxy, method, args);
-                            }
-                            Class<?> rt = method.getReturnType();
-                            if (rt == boolean.class) return false;
-                            if (rt == int.class) return 0;
-                            if (rt == long.class) return 0L;
-                            if (rt == float.class) return 0f;
-                            if (rt == double.class) return 0d;
-                            if (rt == Optional.class) return Optional.empty();
-                            if (rt == List.class) return List.of();
-                            return null;
-                    }
-                }
-            };
-            return (WorldGenLevel) Proxy.newProxyInstance(
-                    WorldGenLevel.class.getClassLoader(), new Class<?>[]{WorldGenLevel.class}, handler
-            );
-        }
-
-        @SuppressWarnings({"rawtypes", "unchecked"})
-        private static Object lookup(RegistryAccess ra, ResourceKey key) {
-            return ra.lookup(key);
         }
     }
 }

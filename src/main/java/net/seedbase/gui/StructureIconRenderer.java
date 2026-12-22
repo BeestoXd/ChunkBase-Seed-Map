@@ -7,6 +7,7 @@ import net.seedbase.core.StructureType;
 
 public final class StructureIconRenderer {
     public static final int ICON_SIZE = 22;
+    public static final Identifier SPAWN_ICON = Identifier.fromNamespaceAndPath("seedbase", "textures/icons/spawn-icon.png");
     private static final Identifier CHECKMARK_ICON = Identifier.fromNamespaceAndPath("seedbase", "textures/icons/checkmark-icon.png");
     private static final Identifier CHECKMARK_MINI_ICON = Identifier.fromNamespaceAndPath("seedbase", "textures/icons/checkmark-mini-icon.png");
 

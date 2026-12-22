@@ -9,24 +9,6 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 public final class DirectionPointerRenderer {
     private DirectionPointerRenderer() {}
 
-    public static void renderPlayerDirectionTriangle(
-            GuiGraphicsExtractor context,
-            float centerX, float centerY,
-            float yaw,
-            float baseDist, float tipDist, float baseHalfWidth
-    ) {
-        double rad = Math.toRadians(yaw);
-        float dirX = (float) -Math.sin(rad);
-        float dirY = (float) Math.cos(rad);
-        float perpX = -dirY;
-        float perpY = dirX;
-
-        renderFramedTriangle(
-                context, centerX, centerY, dirX, dirY, perpX, perpY,
-                baseDist, tipDist, baseHalfWidth
-        );
-    }
-
     public static void renderAnglePointerTriangle(
             GuiGraphicsExtractor context,
             float tipX, float tipY,

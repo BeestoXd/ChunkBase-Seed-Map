@@ -19,21 +19,87 @@ import java.util.*;
 
 public final class SeedConfigManager {
     public static final double MIN_MAP_ZOOM = 1.0 / 128.0;
-    public static final double MAX_MAP_ZOOM = 4.0;
+    public static final double MAX_MAP_ZOOM = 50.0;
     public static final double DEFAULT_MAP_ZOOM = 0.8;
 
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final Path CONFIG_DIR = resolveConfigDir();
     private static final Path CONFIG_FILE = CONFIG_DIR.resolve("seeds.json");
 
+    /** The structures most players look for. All of them are quick to find. */
+    public static final Set<StructureType> MAIN_STRUCTURES = Collections.unmodifiableSet(EnumSet.of(
+            StructureType.VILLAGE, StructureType.PILLAGER_OUTPOST, StructureType.MANSION, StructureType.STRONGHOLD,
+            StructureType.ANCIENT_CITY, StructureType.TRIAL_CHAMBER, StructureType.MONUMENT, StructureType.RUINED_PORTAL,
+            StructureType.DESERT_TEMPLE, StructureType.JUNGLE_TEMPLE, StructureType.WITCH_HUT, StructureType.IGLOO,
+            StructureType.SHIPWRECK, StructureType.NETHER_FORTRESS, StructureType.BASTION, StructureType.END_CITY
+    ));
+
     private static Map<String, Long> serverSeeds = new HashMap<>();
     private static long lastManualSeed = 0L;
+    private static boolean loaded = false;
     private static Set<String> enabledFeatures = null;
     private static Set<String> enabledBiomes = new java.util.LinkedHashSet<>();
     private static volatile Set<StructureType> cachedEnabledSet = null;
+    private static volatile Set<StructureType> cachedLayers = null;
     private static boolean minimapEnabled = true;
     private static volatile double mapZoom = DEFAULT_MAP_ZOOM;
     private static volatile double savedMapZoom = DEFAULT_MAP_ZOOM;
+    private static MapOptions mapOptions = new MapOptions();
+
+    /** Switches of the world map and the minimap. Change a field, then call {@link #save}. */
+    public static final class MapOptions {
+        /** Dots for mobs, items and other entities. */
+        public boolean entityRadar = true;
+        /** Show blocks in 3D when the world map is zoomed in far enough. */
+        public boolean view3d = true;
+        /** Draw loaded chunks from their real blocks on the world map. */
+        public boolean realBlocks = true;
+        /** Search for structures and show them. Null in configs from before there was a switch. */
+        public Boolean structureLocator = null;
+        /** Show the structures that were found on the minimap too. */
+        public boolean minimapStructures = true;
+        /** Show the layer around the player while underground. */
+        public boolean caveMode = true;
+        /** Fixed top of the cave layer, or null to follow the player. */
+        public Integer caveTopY = null;
+        public boolean cursorCoordinates = true;
+    }
+
+    public static MapOptions mapOptions() {
+        return mapOptions;
+    }
+
+    /** Whether structures are searched for at all. Off until the player turns it on or picks a structure. */
+    public static boolean isStructureLocatorOn() {
+        return Boolean.TRUE.equals(mapOptions.structureLocator);
+    }
+
+    /** Turns the locator on or off. Turned on with nothing picked, it starts with {@link #MAIN_STRUCTURES}. */
+    public static void setStructureLocatorOn(boolean on) {
+        mapOptions.structureLocator = on;
+        if (on && getEnabledStructures().stream().allMatch(StructureType::isMapLayer)) {
+            Set<StructureType> picked = EnumSet.copyOf(MAIN_STRUCTURES);
+            picked.addAll(getEnabledStructures());
+            saveEnabledStructures(picked);
+        } else {
+            save();
+        }
+    }
+
+    /** What the minimap shows: the picked structures while the locator is on, and always the biome map and slime chunks. */
+    public static Set<StructureType> getMinimapStructures() {
+        Set<StructureType> picked = getEnabledStructures();
+        if (isStructureLocatorOn() && mapOptions.minimapStructures) return picked;
+        Set<StructureType> layers = cachedLayers;
+        if (layers == null) {
+            layers = EnumSet.noneOf(StructureType.class);
+            for (StructureType type : picked) {
+                if (type.isMapLayer()) layers.add(type);
+            }
+            cachedLayers = layers;
+        }
+        return layers;
+    }
 
     private static Path resolveConfigDir() {
         try {
@@ -47,7 +113,13 @@ public final class SeedConfigManager {
         loadFrom(CONFIG_FILE);
     }
 
+    /** Reading the file again would undo changes that are not saved yet. */
+    private static synchronized void loadOnce() {
+        if (!loaded) load();
+    }
+
     static void loadFrom(Path configFile) {
+        loaded = true;
         cachedEnabledSet = null;
         if (!Files.exists(configFile)) {
             return;
@@ -68,6 +140,11 @@ public final class SeedConfigManager {
                 minimapEnabled = data.minimapEnabled;
                 mapZoom = clampMapZoom(data.mapZoom);
                 savedMapZoom = mapZoom;
+                mapOptions = data.mapOptions != null ? data.mapOptions : new MapOptions();
+                if (mapOptions.structureLocator == null) {
+                    // Whoever had picked structures before there was a switch wants to keep seeing them.
+                    mapOptions.structureLocator = data.enabledFeatures != null;
+                }
             }
         } catch (Exception e) {
             e.printStackTrace();
@@ -92,6 +169,7 @@ public final class SeedConfigManager {
             data.enabledBiomes = enabledBiomes;
             data.minimapEnabled = minimapEnabled;
             data.mapZoom = mapZoom;
+            data.mapOptions = mapOptions;
 
             Path tempFile = configFile.resolveSibling(configFile.getFileName() + ".tmp");
             try (BufferedWriter writer = Files.newBufferedWriter(tempFile, StandardCharsets.UTF_8)) {
@@ -151,13 +229,11 @@ public final class SeedConfigManager {
         if (cached != null) {
             return cached;
         }
-        if (enabledFeatures == null) {
-            load();
-        }
+        loadOnce();
         Set<StructureType> result = EnumSet.noneOf(StructureType.class);
         if (enabledFeatures == null) {
-            // First time default: all features enabled
-            result.addAll(EnumSet.allOf(StructureType.class));
+            // Until the player picks something, only the biome map is drawn and nothing is searched for.
+            result.add(StructureType.BIOME);
         } else {
             for (String id : enabledFeatures) {
                 if ("ore_vein".equalsIgnoreCase(id) || "ore-vein".equalsIgnoreCase(id)) {
@@ -173,6 +249,7 @@ public final class SeedConfigManager {
         }
         Set<StructureType> immutable = Collections.unmodifiableSet(result);
         cachedEnabledSet = immutable;
+        cachedLayers = null;
         return immutable;
     }
 
@@ -186,14 +263,13 @@ public final class SeedConfigManager {
             enabledFeatures.add(type.getId());
         }
         cachedEnabledSet = Collections.unmodifiableSet(EnumSet.copyOf(structures));
+        cachedLayers = null;
         save();
     }
 
     /** Biomes picked in the Features drawer's Biome dropdown, by id without the {@code minecraft:} prefix. */
     public static synchronized Set<String> getEnabledBiomes() {
-        if (enabledFeatures == null) {
-            load();
-        }
+        loadOnce();
         return Collections.unmodifiableSet(new java.util.LinkedHashSet<>(enabledBiomes));
     }
 
@@ -253,5 +329,6 @@ public final class SeedConfigManager {
         Set<String> enabledBiomes = null;
         boolean minimapEnabled = true;
         double mapZoom = DEFAULT_MAP_ZOOM;
+        MapOptions mapOptions = new MapOptions();
     }
 }

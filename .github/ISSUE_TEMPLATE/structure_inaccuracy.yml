@@ -71,7 +71,7 @@ body:
     id: versions
     attributes:
       label: SeedBase & Minecraft Versions
-      placeholder: "SeedBase 1.0.1, Minecraft 26.4"
+      placeholder: "SeedBase 1.0.1, Minecraft 26.4.1"
     validations:
       required: true
 

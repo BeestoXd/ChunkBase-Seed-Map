@@ -7,7 +7,7 @@
   "client": [
     "ClientPacketListenerMixin",
     "CreateWorldScreenMixin",
-    "ScreenInvoker"
+    "CreateWorldSeedFieldMixin"
   ],
   "injectors": {
     "defaultRequire": 1

@@ -29,6 +29,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 
 /**
  * Accurate Minecraft 26.4 Dungeon (Monster Room) locator.
@@ -75,9 +76,20 @@ public final class DungeonLocator {
             int maxChunkX,
             int maxChunkZ
     ) {
+        return findDungeonsInRegion(worldSeed, minChunkX, minChunkZ, maxChunkX, maxChunkZ, () -> false);
+    }
+
+    /** Stops early when cancelled and returns only part of the dungeons then. Finished tiles stay in the cache. */
+    static List<StructureLocation> findDungeonsInRegion(
+            long worldSeed, int minChunkX, int minChunkZ, int maxChunkX, int maxChunkZ, BooleanSupplier cancelled
+    ) {
         List<StructureLocation> results = new ArrayList<>();
-        collectRegion(worldSeed, minChunkX, minChunkZ, maxChunkX, maxChunkZ, results, null);
+        collectRegion(worldSeed, minChunkX, minChunkZ, maxChunkX, maxChunkZ, results, null, cancelled);
         return results;
+    }
+
+    static List<DungeonChest> findDungeonChestsInRegion(long worldSeed, int minChunkX, int minChunkZ, int maxChunkX, int maxChunkZ) {
+        return findDungeonChestsInRegion(worldSeed, minChunkX, minChunkZ, maxChunkX, maxChunkZ, () -> false);
     }
 
     static List<DungeonChest> findDungeonChestsInRegion(
@@ -85,10 +97,11 @@ public final class DungeonLocator {
             int minChunkX,
             int minChunkZ,
             int maxChunkX,
-            int maxChunkZ
+            int maxChunkZ,
+            BooleanSupplier cancelled
     ) {
         List<DungeonChest> chests = new ArrayList<>();
-        collectRegion(worldSeed, minChunkX, minChunkZ, maxChunkX, maxChunkZ, null, chests);
+        collectRegion(worldSeed, minChunkX, minChunkZ, maxChunkX, maxChunkZ, null, chests, cancelled);
         return chests;
     }
 
@@ -99,7 +112,8 @@ public final class DungeonLocator {
             int maxChunkX,
             int maxChunkZ,
             List<StructureLocation> dungeonOut,
-            List<DungeonChest> chestOut
+            List<DungeonChest> chestOut,
+            BooleanSupplier cancelled
     ) {
         BiomeMapProvider provider = BiomeMapProvider.getInstance();
         RandomState rs;
@@ -151,6 +165,7 @@ public final class DungeonLocator {
         if (!missing.isEmpty()) {
             List<Map.Entry<Long, TileScanResult>> computed = (missing.size() > 1)
                     ? missing.parallelStream()
+                            .filter(t -> !cancelled.getAsBoolean())
                             .map(t -> Map.entry(t[2], scanTile((int) t[0], (int) t[1], cctx, bctx)))
                             .toList()
                     : List.of(Map.entry(missing.get(0)[2],
@@ -462,7 +477,8 @@ public final class DungeonLocator {
             if (mine.isEmpty()) continue;
 
             ReplayedRooms alone = replayRooms(engine, cx, cz, false);
-            ReplayedRooms late = replayRooms(engine, cx, cz, true);
+            // Only rooms that come out both times are kept, so without one here the costly second replay is pointless.
+            ReplayedRooms late = alone.mobs().isEmpty() ? alone : replayRooms(engine, cx, cz, true);
             found.removeAll(mine);
             for (StructureLocation l : mine) {
                 chests.removeIf(c -> c.blockY() == l.blockY()

@@ -13,10 +13,14 @@ import net.seedbase.command.SeedBaseCommand;
 import net.seedbase.config.CompletedManager;
 import net.seedbase.config.SeedConfigManager;
 import net.seedbase.core.BiomeMapProvider;
+import net.seedbase.core.SearchPool;
 import net.seedbase.core.SeedManager;
+import net.seedbase.core.StructureDiskCache;
 import net.seedbase.gui.BiomeTileManager;
 import net.seedbase.gui.MinimapHudRenderer;
 import net.seedbase.gui.SeedMapScreen;
+import net.seedbase.gui.SurfaceMapManager;
+import net.seedbase.gui.scene.MapScene;
 import net.seedbase.waypoint.WaypointHudRenderer;
 
 public class SeedBaseClient implements ClientModInitializer {
@@ -42,6 +46,9 @@ public class SeedBaseClient implements ClientModInitializer {
         ));
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            MapScene.getInstance().tick();
+            BiomeTileManager.getInstance().tick();
+            SearchPool.releaseWhenIdle();
             while (openMapKey.consumeClick()) {
                 if (client.gui.screen() == null) {
                     client.setScreenAndShow(new SeedMapScreen());
@@ -59,6 +66,9 @@ public class SeedBaseClient implements ClientModInitializer {
         });
 
         ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> {
+            // A world that was previewed just before has to be searched again, this time for keeps.
+            StructureDiskCache.keepOffDisk(0L);
+            StructureDiskCache.getInstance().clearHotMemoryCache();
             SeedManager.getInstance().updateWorldContext(client);
             BiomeTileManager.getInstance().invalidate();
         });
@@ -68,6 +78,8 @@ public class SeedBaseClient implements ClientModInitializer {
             SeedMapScreen.clearSessionCache();
             BiomeMapProvider.getInstance().invalidate();
             BiomeTileManager.getInstance().invalidate();
+            SurfaceMapManager.getInstance().clear();
+            MapScene.getInstance().release();
         });
 
         CompletedManager.getInstance();

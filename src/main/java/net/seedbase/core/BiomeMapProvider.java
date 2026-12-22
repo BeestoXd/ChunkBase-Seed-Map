@@ -460,6 +460,11 @@ public final class BiomeMapProvider {
         return getProceduralOceanFloorHeight(blockX, blockZ);
     }
 
+    /** The chunk Minecraft puts the world spawn in, or null while no world is loaded. */
+    public synchronized net.minecraft.world.level.ChunkPos getSpawnChunk() {
+        return activeGenerator == null || activeRandomState == null ? null : activeGenerator.getOrigin(activeRandomState);
+    }
+
     public synchronized NoiseBasedChunkGenerator getActiveGenerator() {
         return activeGenerator;
     }

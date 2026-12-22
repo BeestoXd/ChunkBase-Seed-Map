@@ -109,6 +109,19 @@ public enum StructureType {
         return category;
     }
 
+    /** Layers of the map itself, which cost next to nothing and do not depend on the structure locator. */
+    public boolean isMapLayer() {
+        return this == BIOME || this == SLIME_CHUNK;
+    }
+
+    /**
+     * Finding these means generating the terrain around every candidate, which takes a hundred times as long as for
+     * any other structure. They are only searched for when picked one by one.
+     */
+    public boolean isSlowToFind() {
+        return this == DUNGEON || this == GOLDEN_APPLE;
+    }
+
     public Dimension getDimension() {
         return dimension;
     }

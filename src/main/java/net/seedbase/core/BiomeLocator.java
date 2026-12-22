@@ -336,6 +336,11 @@ public final class BiomeLocator {
      */
     public static List<BiomePin> locateAll(long seed, List<BiomeEntry> wanted, BlockPos origin,
                                            int minX, int minZ, int maxX, int maxZ, BooleanSupplier cancelled) {
+        return SearchPool.run(() -> searchBox(seed, wanted, origin, minX, minZ, maxX, maxZ, cancelled));
+    }
+
+    private static List<BiomePin> searchBox(long seed, List<BiomeEntry> wanted, BlockPos origin,
+                                            int minX, int minZ, int maxX, int maxZ, BooleanSupplier cancelled) {
         if (wanted.isEmpty()) return List.of();
         StructureType.Dimension dimension = wanted.get(0).dimension();
         Sources sources = borrow(seed, dimension);

@@ -120,6 +120,22 @@ public final class StructureCalculator {
             BooleanSupplier cancelled,
             RegionProgress progress
     ) {
+        return SearchPool.run(() -> searchRegion(
+                worldSeed, dimension, minChunkX, minChunkZ, maxChunkX, maxChunkZ, filterTypes, cancelled, progress
+        ));
+    }
+
+    private static List<StructureLocation> searchRegion(
+            long worldSeed,
+            StructureType.Dimension dimension,
+            int minChunkX,
+            int minChunkZ,
+            int maxChunkX,
+            int maxChunkZ,
+            List<StructureType> filterTypes,
+            BooleanSupplier cancelled,
+            RegionProgress progress
+    ) {
         List<StructureLocation> results = new ArrayList<>();
         if (worldSeed == 0L || dimension == null || filterTypes == null || filterTypes.isEmpty()
                 || minChunkX > maxChunkX || minChunkZ > maxChunkZ || cancelled.getAsBoolean()) {
@@ -377,9 +393,9 @@ public final class StructureCalculator {
         if (worldSeed == 0L || minChunkX > maxChunkX || minChunkZ > maxChunkZ || cancelled.getAsBoolean()) {
             return List.of();
         }
-        List<StructureLocation> templeApples = findDesertTempleGoldenApplesInRegion(
+        List<StructureLocation> templeApples = SearchPool.run(() -> findDesertTempleGoldenApplesInRegion(
                 worldSeed, minChunkX, minChunkZ, maxChunkX, maxChunkZ, cancelled
-        );
+        ));
         if (cancelled.getAsBoolean()) {
             return List.of();
         }
@@ -455,13 +471,13 @@ public final class StructureCalculator {
                 results.addAll(findOreVeinsInRegion(worldSeed, minChunkX, minChunkZ, maxChunkX, maxChunkZ, hasIron, hasCopper));
             }
             if (filterTypes.contains(StructureType.DUNGEON)) {
-                results.addAll(findDungeonsInRegion(worldSeed, minChunkX, minChunkZ, maxChunkX, maxChunkZ));
+                results.addAll(DungeonLocator.findDungeonsInRegion(worldSeed, minChunkX, minChunkZ, maxChunkX, maxChunkZ, cancelled));
             }
             if (filterTypes.contains(StructureType.BURIED_TREASURE)) {
                 results.addAll(BuriedTreasureLocator.findInRegion(worldSeed, minChunkX, minChunkZ, maxChunkX, maxChunkZ));
             }
             if (filterTypes.contains(StructureType.GOLDEN_APPLE)) {
-                results.addAll(GoldenAppleLocator.findInRegion(worldSeed, minChunkX, minChunkZ, maxChunkX, maxChunkZ));
+                results.addAll(GoldenAppleLocator.findInRegion(worldSeed, minChunkX, minChunkZ, maxChunkX, maxChunkZ, true, cancelled));
             }
             if (filterTypes.contains(StructureType.RAVINE)) {
                 results.addAll(CarverLocator.findRavinesInRegion(worldSeed, minChunkX, minChunkZ, maxChunkX, maxChunkZ));
@@ -576,6 +592,8 @@ public final class StructureCalculator {
 
     public static boolean isSurfaceStructure(StructureType type) {
         return switch (type) {
+            // A tracked place that is no structure has no type.
+            case null -> false;
             case VILLAGE, PILLAGER_OUTPOST, DESERT_TEMPLE, JUNGLE_TEMPLE, WITCH_HUT, MANSION, DESERT_WELL, CAMP -> true;
             default -> false;
         };

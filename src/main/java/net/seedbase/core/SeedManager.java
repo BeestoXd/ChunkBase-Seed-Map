@@ -116,6 +116,15 @@ public final class SeedManager {
         return applySeedState(seed, true);
     }
 
+    /** Uses a seed for looking at a world that does not exist yet. Nothing is saved and no markers are touched. */
+    public void startPreview(long seed) {
+        applySeedState(seed, false);
+    }
+
+    public void endPreview() {
+        applySeedState(0L, false);
+    }
+
     public void clearActiveSeed() {
         if (currentWorldContextKey != null) {
             SeedConfigManager.removeSeedForServer(currentWorldContextKey);

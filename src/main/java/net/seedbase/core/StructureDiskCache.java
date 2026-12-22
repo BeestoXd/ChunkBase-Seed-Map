@@ -168,6 +168,8 @@ public final class StructureDiskCache {
         }
     }
 
+    private static volatile long offDiskSeed = 0L;
+
     private final Path rootDir;
     private final Object hotLock = new Object();
     private final Object[] regionLocks = new Object[LOCK_STRIPES];
@@ -434,7 +436,7 @@ public final class StructureDiskCache {
 
             if (modified) {
                 cleanLegacyRegionFilesOnce(file.getParent());
-                writeSectorFileAtomic(file, current, sectorMinCX, sectorMinCZ);
+                writeSectorFileAtomic(key, file, current, sectorMinCX, sectorMinCZ);
                 diskWrites.incrementAndGet();
             }
 
@@ -534,7 +536,7 @@ public final class StructureDiskCache {
                 regionComputes.incrementAndGet();
                 current = mergeTempleGapples(current, boxMask, computed, sectorMinCX, sectorMinCZ);
                 cleanLegacyRegionFilesOnce(file.getParent());
-                writeSectorFileAtomic(file, current, sectorMinCX, sectorMinCZ);
+                writeSectorFileAtomic(key, file, current, sectorMinCX, sectorMinCZ);
                 diskWrites.incrementAndGet();
             }
 
@@ -1223,7 +1225,13 @@ public final class StructureDiskCache {
         }
     }
 
-    private void writeSectorFileAtomic(Path file, SectorData data, int minChunkX, int minChunkZ) {
+    /** Keeps what is found for one seed in memory only, for worlds that are just being previewed. 0 stands for none. */
+    public static void keepOffDisk(long seed) {
+        offDiskSeed = seed;
+    }
+
+    private void writeSectorFileAtomic(SectorKey key, Path file, SectorData data, int minChunkX, int minChunkZ) {
+        if (key.seed() == offDiskSeed) return;
         Path parent = file.getParent();
         Path tmp = file.resolveSibling(file.getFileName() + ".tmp." + TMP_SEQ.incrementAndGet());
         try {
