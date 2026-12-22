@@ -3,7 +3,7 @@ name: Build Jar
 on:
   push:
     branches:
-      - '26.4'
+      - '26.4.1'
     paths:
       - 'src/**'
       - 'build.gradle'
@@ -17,7 +17,7 @@ on:
 permissions:
   contents: write
 
-# Cancel older in-flight 26.4 builds so rapid merges cannot overwrite a newer vX.Y.Z-pre tag.
+# Cancel older in-flight 26.4.1 builds so rapid merges cannot overwrite a newer vX.Y.Z-pre tag.
 concurrency:
   group: build-nightly-${{ github.ref }}
   cancel-in-progress: true
@@ -44,16 +44,16 @@ jobs:
         run: ./gradlew clean build --no-daemon
 
       - name: Sync README Version Updates
-        if: github.ref == 'refs/heads/26.4'
+        if: github.ref == 'refs/heads/26.4.1'
         run: |
           if ! git diff --quiet README.md CONTRIBUTING.md; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add README.md CONTRIBUTING.md
             git commit -m "docs(readme): sync Requirements & Installation versions"
-            git fetch origin 26.4
-            git rebase origin/26.4
-            git push origin HEAD:refs/heads/26.4
+            git fetch origin 26.4.1
+            git rebase origin/26.4.1
+            git push origin HEAD:refs/heads/26.4.1
           fi
 
       - name: Get Project Version
@@ -75,11 +75,11 @@ jobs:
           if-no-files-found: error
 
       # GITHUB_TOKEN cannot force-move a tag across commits that change .github/workflows ("refusing to
-      # allow a GitHub App to create or update workflow"). Creating a tag on a commit 26.4 already has adds
+      # allow a GitHub App to create or update workflow"). Creating a tag on a commit 26.4.1 already has adds
       # nothing new, so drop the old nightly release and its tag, then create the tag fresh; the next step
       # publishes the release again under the same tag URL.
       - name: Update Nightly Tag
-        if: github.event_name == 'push' && github.ref == 'refs/heads/26.4'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/26.4.1'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -94,14 +94,14 @@ jobs:
           git push origin "refs/tags/$TAG"
 
       - name: Release Nightly Build
-        if: github.event_name == 'push' && github.ref == 'refs/heads/26.4'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/26.4.1'
         uses: softprops/action-gh-release@v3
         with:
           tag_name: "v${{ steps.metadata.outputs.version }}-pre"
           name: "SeedBase v${{ steps.metadata.outputs.version }}-pre (nightly)"
           body: |
             ### SeedBase v${{ steps.metadata.outputs.version }}-pre
-            Automated pre-release build generated from the latest changes on `26.4`.
+            Automated pre-release build generated from the latest changes on `26.4.1`.
 
             - Commit: ${{ steps.metadata.outputs.commit_sha }}
             - Branch: ${{ github.ref_name }}
