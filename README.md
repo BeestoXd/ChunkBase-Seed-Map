@@ -172,7 +172,27 @@ Everything is stored locally inside your Minecraft profile under `config/seedbas
 - `config/seedbase/cache/<dimension>/<seed>/` stores binary `s.<sx>.<sz>.bin` sector cache files. Deleting this `cache` folder safely resets cached scans without losing your saved seeds or checkmarks.
 
 ### Is it safe to use on public servers?
-ChunkBase Seed Map runs purely client-side and sends no custom network packets to the server. Even so, many survival SMP and competitive servers prohibit seed maps, structure locators, or entity radars in their rules. Always check your server's allowed-mods list before using it on multiplayer.
+ChunkBase Seed Map runs purely client-side and sends no custom network packets to the server. Even so, many survival SMP and competitive servers prohibit seed maps, structure locators, or entity radars in their rules. Always check your server's allowed-mods list before using it on multiplayer. Servers can also turn off the radar, cave maps, and the seed map; the mod tells you when one does.
+
+---
+
+## For Server Owners
+
+You can turn parts of this mod off for everyone on your server, without installing anything. Put one or more of these codes in a system message that players get when they join. The game does not show them.
+
+| Code | Turns off |
+| :--- | :--- |
+| `§s§e§e§d§b§a§s§e§n§o§r§a§d§a§r` | The dots for mobs, players, and items |
+| `§s§e§e§d§b§a§s§e§n§o§c§a§v§e§s` | Cave maps and the fixed cave height, also in the Nether |
+| `§s§e§e§d§b§a§s§e§n§o§s§e§e§d§m§a§p` | Everything that comes from the seed: biomes, structures, slime chunks, and chunks nobody has visited |
+| `§n§o§m§i§n§i§m§a§p` | The minimap in the corner |
+| `§s§e§e§d§b§a§s§e§r§e§s§e§t` | Nothing: allows everything again |
+
+The codes that Xaero's Minimap and World Map document for servers work here as well, so `§f§a§i§r§x§a§e§r§o` turns off the radar and cave maps in both mods. If you already send it, you don't need to change anything.
+
+The rules last until the player leaves. They have to arrive as plain text with the section signs in it, so a plugin that turns `§` into colors first will lose them. In a data pack, `tellraw @a "..."` works.
+
+On servers the 3D view never shows ores that only the cave height cuts open. They are drawn as plain rock.
 
 ---
 
