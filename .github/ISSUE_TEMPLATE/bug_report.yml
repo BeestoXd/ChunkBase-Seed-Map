@@ -14,7 +14,7 @@ body:
       label: Affected Component
       description: Which part of SeedBase is affected?
       options:
-        - Seed Map GUI (Pan, Zoom, Filter Drawer, Popover)
+        - Seed Map GUI (Pan, Zoom, 3D View, Structure List, Menus)
         - Minimap HUD Overlay
         - 3D In-World Waypoint Marker
         - Structure Locators & Coordinates
@@ -40,7 +40,7 @@ body:
     attributes:
       label: Minecraft, Fabric Loader, and Fabric API Versions
       description: Versions currently installed in your launcher profile.
-      placeholder: "Minecraft 26.4, Fabric Loader 0.20.1, Fabric API 0.169.3+26.4"
+      placeholder: "Minecraft 26.4.1, Fabric Loader 0.20.1, Fabric API 0.170.0+26.4.1"
     validations:
       required: true
 

@@ -19,7 +19,7 @@ echo [1/3] Checking Java environment...
 java -version >nul 2>&1
 if %errorlevel% neq 0 (
     echo [ERROR] Java is not installed or not added to your system PATH!
-    echo Minecraft 26.3 modding requires Java 25 or higher.
+    echo Minecraft 26.4.1 modding requires Java 25 or higher.
     goto :error
 )
 echo  - Java environment detected.

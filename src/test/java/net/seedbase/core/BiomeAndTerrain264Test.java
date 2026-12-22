@@ -31,7 +31,7 @@ class BiomeAndTerrain264Test {
 
     @Test
     void detectsMinecraft264AndCoversAll68VanillaBiomes() {
-        assertEquals("26.4", SharedConstants.getCurrentVersion().name());
+        assertEquals("26.4.1", SharedConstants.getCurrentVersion().name());
 
         HolderLookup.Provider lookup = VanillaRegistries.createWorldLookup();
         Set<String> vanillaBiomes = new HashSet<>();
