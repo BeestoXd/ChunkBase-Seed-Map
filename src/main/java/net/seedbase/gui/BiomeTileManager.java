@@ -9,13 +9,16 @@ import net.minecraft.client.renderer.texture.TextureResources;
 import net.seedbase.core.BiomeMapProvider;
 import net.seedbase.core.StructureType;
 import net.seedbase.core.WorldTerrainProvider;
+import net.seedbase.gui.scene.GroundTiles;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicLong;
@@ -33,6 +36,8 @@ public final class BiomeTileManager {
     private static final int MAX_PENDING_TILES = 192;
     private static final int MAX_UPLOADS_PER_FRAME = 6;
     private static final int MAX_STEP = 128;
+    private static final int MAX_GROUND_TILES = 96;
+    private static final long IDLE_MS = 60_000L;
 
     public record TileKey(long seed, StructureType.Dimension dim, int blockStep, int tx, int tz) {}
 
@@ -64,12 +69,14 @@ public final class BiomeTileManager {
     private volatile double focusWorldX = 0.0;
     private volatile double focusWorldZ = 0.0;
     private volatile int priorityStep = 4;
+    private long lastUsed;
 
     private BiomeTileManager() {
-        int workerCount = Math.max(2, Math.min(6, Runtime.getRuntime().availableProcessors() / 2));
+        int workerCount = Math.clamp(Runtime.getRuntime().availableProcessors() / 5, 1, 4);
         for (int i = 0; i < workerCount; i++) {
             Thread t = new Thread(this::workerLoop, "SeedBase-TileWorker-" + i);
             t.setDaemon(true);
+            t.setPriority(Thread.MIN_PRIORITY);
             t.start();
         }
     }
@@ -94,6 +101,13 @@ public final class BiomeTileManager {
         }
     }
 
+    /** Frees the textures once no map has been drawn for a while. Call once per client tick. */
+    public void tick() {
+        if (!gpuTiles.isEmpty() && System.currentTimeMillis() - lastUsed > IDLE_MS) {
+            disposeAllGpuTiles();
+        }
+    }
+
     private void disposeAllGpuTiles() {
         Iterator<CachedTile> it = gpuTiles.values().iterator();
         while (it.hasNext()) {
@@ -103,110 +117,127 @@ public final class BiomeTileManager {
     }
 
     /**
-     * Selects crisp block-per-pixel LOD matching current zoom.
+     * Blocks per tile pixel for a zoom: the finest one whose pixels are at least one screen pixel wide. Finer tiles
+     * would cost several times as much for detail the screen cannot show.
      */
     public static int selectBlockStep(double zoomPixelsPerBlock) {
-        if (zoomPixelsPerBlock >= 0.65) return 1;
-        if (zoomPixelsPerBlock >= 0.32) return 2;
-        if (zoomPixelsPerBlock >= 0.16) return 4;
-        if (zoomPixelsPerBlock >= 0.08) return 8;
-        if (zoomPixelsPerBlock >= 0.04) return 16;
-        if (zoomPixelsPerBlock >= 0.02) return 32;
-        if (zoomPixelsPerBlock >= 0.01) return 64;
-        return 128;
+        int step = 1;
+        while (step < MAX_STEP && step * zoomPixelsPerBlock < 0.98) step *= 2;
+        return step;
     }
 
     /**
-     * Renders the cached terrain/biome map region into {@code [screenX, screenY, screenX + width, screenY + height]}
-     * while scheduling missing tiles asynchronously around the viewport center.
-     *
-     * @return fraction of primary-LOD tiles currently ready (0.0 .. 1.0)
+     * Draws the tiles around a block without clipping, for a caller that has already set up a rotated or scaled
+     * pose and its own scissor. One pose unit is one block and (originX, originZ) sits at the pose origin.
+     * Tile corners stay on whole blocks, so neighbouring tiles share exact edges at any rotation.
      */
-    public float renderRegion(
+    public void renderAround(
             GuiGraphicsExtractor context,
             long seed,
             StructureType.Dimension dim,
-            int screenX,
-            int screenY,
-            int width,
-            int height,
-            double centerWorldX,
-            double centerWorldZ,
+            int originX,
+            int originZ,
+            int radiusBlocks,
             double zoomPixelsPerBlock
     ) {
-        if (seed == 0L || width <= 0 || height <= 0 || zoomPixelsPerBlock <= 0.0) {
-            return 0.0f;
-        }
+        renderArea(context, seed, dim, originX, originZ, radiusBlocks, radiusBlocks, zoomPixelsPerBlock, FilterMode.LINEAR);
+    }
 
+    /** As {@link #renderAround}, for an area that reaches a different distance along X and along Z. */
+    public void renderArea(
+            GuiGraphicsExtractor context,
+            long seed,
+            StructureType.Dimension dim,
+            int originX,
+            int originZ,
+            int radiusX,
+            int radiusZ,
+            double zoomPixelsPerBlock,
+            FilterMode filter
+    ) {
+        int blockStep = selectBlockStep(zoomPixelsPerBlock);
+        if (seed == 0L || !beginRender(seed, dim, originX, originZ, blockStep)) {
+            return;
+        }
+        long curGen = generation.get();
+
+        int tileSpan = TILE_PX * blockStep;
+        int minTx = Math.floorDiv(originX - radiusX, tileSpan);
+        int maxTx = Math.floorDiv(originX + radiusX, tileSpan);
+        int minTz = Math.floorDiv(originZ - radiusZ, tileSpan);
+        int maxTz = Math.floorDiv(originZ + radiusZ, tileSpan);
+
+        GpuSampler sampler = RenderSystem.getSamplerCache().getClampToEdge(filter);
+        List<TileKey> missingTiles = new ArrayList<>();
+        for (int tz = minTz; tz <= maxTz; tz++) {
+            int y0 = tz * tileSpan - originZ;
+            for (int tx = minTx; tx <= maxTx; tx++) {
+                int x0 = tx * tileSpan - originX;
+                TileKey key = new TileKey(seed, dim, blockStep, tx, tz);
+                CachedTile cached = gpuTiles.get(key);
+                if (cached != null) {
+                    context.blit(cached.texture.textureView(), sampler, x0, y0, x0 + tileSpan, y0 + tileSpan, 0.0f, 1.0f, 0.0f, 1.0f);
+                } else {
+                    drawFallbackTile(context, sampler, seed, dim, blockStep, tx, tz, x0, y0, x0 + tileSpan, y0 + tileSpan);
+                    missingTiles.add(key);
+                }
+            }
+        }
+        enqueueMissingTiles(missingTiles, curGen);
+    }
+
+    /** Hands out the textures that cover an area in blocks, falling back to coarser ones, for the 3D map's ground. */
+    public void collectTiles(
+            long seed, StructureType.Dimension dim, int minX, int minZ, int maxX, int maxZ, double zoomPixelsPerBlock, GroundTiles out
+    ) {
+        int blockStep = selectBlockStep(zoomPixelsPerBlock);
+        while ((long) (maxX - minX) * (maxZ - minZ) / ((long) TILE_PX * TILE_PX * blockStep * blockStep) > MAX_GROUND_TILES && blockStep < MAX_STEP) {
+            blockStep *= 2;
+        }
+        if (seed == 0L || !beginRender(seed, dim, (minX + maxX) / 2.0, (minZ + maxZ) / 2.0, blockStep)) return;
+        int span = TILE_PX * blockStep;
+        List<TileKey> missingTiles = new ArrayList<>();
+        for (int tz = Math.floorDiv(minZ, span); tz <= Math.floorDiv(maxZ, span); tz++) {
+            for (int tx = Math.floorDiv(minX, span); tx <= Math.floorDiv(maxX, span); tx++) {
+                boolean wanted = true;
+                for (int step = blockStep, mul = 1; step <= MAX_STEP; step *= 2, mul *= 2) {
+                    int px = Math.floorDiv(tx, mul);
+                    int pz = Math.floorDiv(tz, mul);
+                    TileKey key = new TileKey(seed, dim, step, px, pz);
+                    CachedTile cached = gpuTiles.get(key);
+                    if (cached == null) {
+                        if (wanted) missingTiles.add(key);
+                        wanted = false;
+                        continue;
+                    }
+                    float u = (float) (tx - px * mul) / mul;
+                    float v = (float) (tz - pz * mul) / mul;
+                    out.tile(cached.texture.textureView(), tx * span, tz * span, (tx + 1) * span, (tz + 1) * span,
+                            u, v, u + 1.0f / mul, v + 1.0f / mul);
+                    break;
+                }
+            }
+        }
+        enqueueMissingTiles(missingTiles, generation.get());
+    }
+
+    /** Switches world if needed and takes in finished tiles. Returns false while the biome source is still loading. */
+    private boolean beginRender(long seed, StructureType.Dimension dim, double focusX, double focusZ, int blockStep) {
         if (seed != activeSeed || dim != activeDim) {
             activeSeed = seed;
             activeDim = dim;
             invalidate();
         }
-
         if (!BiomeMapProvider.getInstance().ensureReady(seed, dim)) {
-            context.fill(screenX, screenY, screenX + width, screenY + height, 0xFF1A2029);
-            return 0.0f;
+            return false;
         }
-
-        int blockStep = selectBlockStep(zoomPixelsPerBlock);
-        this.focusWorldX = centerWorldX;
-        this.focusWorldZ = centerWorldZ;
+        this.lastUsed = System.currentTimeMillis();
+        this.focusWorldX = focusX;
+        this.focusWorldZ = focusZ;
         this.priorityStep = blockStep;
-
-        long curGen = generation.get();
-        uploadCompletedTiles(curGen);
+        uploadCompletedTiles(generation.get());
         evictExcessTiles();
-
-        double viewLeft = centerWorldX - (width * 0.5) / zoomPixelsPerBlock;
-        double viewTop = centerWorldZ - (height * 0.5) / zoomPixelsPerBlock;
-        double viewRight = viewLeft + width / zoomPixelsPerBlock;
-        double viewBottom = viewTop + height / zoomPixelsPerBlock;
-
-        int tileSpan = TILE_PX * blockStep;
-        int minTx = Math.floorDiv((int) Math.floor(viewLeft), tileSpan);
-        int maxTx = Math.floorDiv((int) Math.floor(viewRight), tileSpan);
-        int minTz = Math.floorDiv((int) Math.floor(viewTop), tileSpan);
-        int maxTz = Math.floorDiv((int) Math.floor(viewBottom), tileSpan);
-
-        GpuSampler nearestSampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
-        context.enableScissor(screenX, screenY, screenX + width, screenY + height);
-        context.fill(screenX, screenY, screenX + width, screenY + height, 0xFF141920);
-
-        int totalTiles = 0;
-        int readyTiles = 0;
-        List<TileKey> missingTiles = new ArrayList<>();
-
-        for (int tz = minTz; tz <= maxTz; tz++) {
-            double wz0 = (double) tz * tileSpan;
-            double wz1 = wz0 + tileSpan;
-            int sy0 = screenY + (int) Math.round((wz0 - viewTop) * zoomPixelsPerBlock);
-            int sy1 = screenY + (int) Math.round((wz1 - viewTop) * zoomPixelsPerBlock);
-            if (sy1 <= sy0) continue;
-
-            for (int tx = minTx; tx <= maxTx; tx++) {
-                double wx0 = (double) tx * tileSpan;
-                double wx1 = wx0 + tileSpan;
-                int sx0 = screenX + (int) Math.round((wx0 - viewLeft) * zoomPixelsPerBlock);
-                int sx1 = screenX + (int) Math.round((wx1 - viewLeft) * zoomPixelsPerBlock);
-                if (sx1 <= sx0) continue;
-
-                totalTiles++;
-                TileKey key = new TileKey(seed, dim, blockStep, tx, tz);
-                CachedTile cached = gpuTiles.get(key);
-                if (cached != null) {
-                    readyTiles++;
-                    context.blit(cached.texture.textureView(), nearestSampler, sx0, sy0, sx1, sy1, 0.0f, 1.0f, 0.0f, 1.0f);
-                } else {
-                    drawFallbackTile(context, nearestSampler, seed, dim, blockStep, tx, tz, sx0, sy0, sx1, sy1);
-                    missingTiles.add(key);
-                }
-            }
-        }
-
-        context.disableScissor();
-        enqueueMissingTiles(missingTiles, curGen);
-        return totalTiles > 0 ? (float) readyTiles / totalTiles : 1.0f;
+        return true;
     }
 
     private void drawFallbackTile(
@@ -258,10 +289,13 @@ public final class BiomeTileManager {
     }
 
     private void enqueueMissingTiles(List<TileKey> missingTiles, long curGen) {
-        if (missingTiles.isEmpty()) return;
         synchronized (workLock) {
-            // Drop stale generation queue entries cleanly
-            pendingMap.entrySet().removeIf(e -> e.getValue().generation() != curGen);
+            // Tiles that scrolled or zoomed out of view before a worker got to them are no longer worth computing.
+            if (!pendingMap.isEmpty()) {
+                Set<TileKey> wanted = new HashSet<>(missingTiles);
+                pendingMap.entrySet().removeIf(e -> e.getValue().generation() != curGen || !wanted.contains(e.getKey()));
+            }
+            if (missingTiles.isEmpty()) return;
             for (TileKey key : missingTiles) {
                 if (inFlight.containsKey(key) || pendingMap.containsKey(key)) continue;
                 if (pendingMap.size() >= MAX_PENDING_TILES) break;

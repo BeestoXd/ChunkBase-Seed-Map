@@ -76,7 +76,7 @@ public class WaypointHudRenderer implements HudElement {
                     }
                 }
                 exactTargetY = groundY + BIOME_MARKER_LIFT;
-            } else if (net.seedbase.core.StructureCalculator.isSurfaceStructure(wp.type())) {
+            } else if (wp.isMarker() || net.seedbase.core.StructureCalculator.isSurfaceStructure(wp.type())) {
                 int cx = wp.x() >> 4;
                 int cz = wp.z() >> 4;
                 if (client.level.getChunkSource().hasChunk(cx, cz)) {
@@ -220,29 +220,12 @@ public class WaypointHudRenderer implements HudElement {
         renderWaypointMarker(context, client.font, wp, (int) Math.round(screenX), (int) Math.round(screenY), distBlocks, onScreen, clampAngle);
     }
 
-    private void renderWaypointMarker(
-            GuiGraphicsExtractor context, Font font, WaypointManager.Waypoint wp, int screenX, int screenY, double distBlocks, boolean onScreen, double clampAngle
-    ) {
+    /** The map icon of a tracked target, picking the variant (mob, village biome, ship) from its name. */
+    private static final Identifier MARKER_ICON = Identifier.fromNamespaceAndPath("seedbase", "textures/icons/marker-icon.png");
+
+    public static Identifier iconFor(WaypointManager.Waypoint wp) {
+        if (wp.isMarker()) return MARKER_ICON;
         String name = wp.name() != null ? wp.name().toLowerCase(java.util.Locale.ROOT) : "waypoint";
-        String distStr = distBlocks < 1000.0
-                ? String.format("%.1fm", distBlocks).replace('.', ',')
-                : String.format("%.1fkm", distBlocks / 1000.0).replace('.', ',');
-
-        int iconSize = 22;
-        int iconX = screenX - iconSize / 2;
-        int iconY = screenY - 32;
-
-        // Offscreen pointer indicator (sleek directional triangle pointing toward waypoint)
-        if (!onScreen) {
-            int arrowX = (int) Math.round(screenX + Math.cos(clampAngle) * 18);
-            int arrowY = (int) Math.round(screenY + Math.sin(clampAngle) * 18);
-            DirectionPointerRenderer.renderAnglePointerTriangle(context, arrowX, arrowY, clampAngle, 10.0f, 4.5f);
-        }
-
-        // 1. Top structure icon badge directly from textures/icons (no letter boxes)
-        context.fill(iconX - 2, iconY - 2, iconX + iconSize + 2, iconY + iconSize + 2, 0xD014171C);
-        context.fill(iconX - 1, iconY - 1, iconX + iconSize + 1, iconY + iconSize + 1, 0xFF354452);
-
         StructureType renderType = wp.type();
         if (renderType == null && wp.name() != null) {
             String lower = wp.name().toLowerCase(java.util.Locale.ROOT);
@@ -277,7 +260,33 @@ public class WaypointHudRenderer implements HudElement {
                 icon = biome.get().icon();
             }
         }
+        return icon;
+    }
 
+    private void renderWaypointMarker(
+            GuiGraphicsExtractor context, Font font, WaypointManager.Waypoint wp, int screenX, int screenY, double distBlocks, boolean onScreen, double clampAngle
+    ) {
+        String name = wp.name() != null ? wp.name().toLowerCase(java.util.Locale.ROOT) : "waypoint";
+        String distStr = distBlocks < 1000.0
+                ? String.format("%.1fm", distBlocks).replace('.', ',')
+                : String.format("%.1fkm", distBlocks / 1000.0).replace('.', ',');
+
+        int iconSize = 22;
+        int iconX = screenX - iconSize / 2;
+        int iconY = screenY - 32;
+
+        // Offscreen pointer indicator (sleek directional triangle pointing toward waypoint)
+        if (!onScreen) {
+            int arrowX = (int) Math.round(screenX + Math.cos(clampAngle) * 18);
+            int arrowY = (int) Math.round(screenY + Math.sin(clampAngle) * 18);
+            DirectionPointerRenderer.renderAnglePointerTriangle(context, arrowX, arrowY, clampAngle, 10.0f, 4.5f);
+        }
+
+        // 1. Top structure icon badge directly from textures/icons (no letter boxes)
+        context.fill(iconX - 2, iconY - 2, iconX + iconSize + 2, iconY + iconSize + 2, 0xD014171C);
+        context.fill(iconX - 1, iconY - 1, iconX + iconSize + 1, iconY + iconSize + 1, 0xFF354452);
+
+        Identifier icon = iconFor(wp);
         StructureIconRenderer.renderIcon(context, icon, iconX, iconY, iconSize, iconSize, false);
 
         // 2. Middle name tag ("village")

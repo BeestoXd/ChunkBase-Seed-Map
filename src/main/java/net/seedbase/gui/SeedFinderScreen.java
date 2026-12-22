@@ -9,6 +9,7 @@ import net.minecraft.network.chat.Component;
 import net.seedbase.core.BiomeLocator;
 import net.seedbase.core.SeedFinder;
 import net.seedbase.core.StructureType;
+import net.seedbase.gui.preview.SeedPreviewTab;
 
 import java.util.ArrayList;
 import java.util.List;

@@ -16,7 +16,14 @@ public final class WaypointManager {
             long createdTime,
             /** For a biome pin: the block its /locate biome search ran from, so the map can pin the same patches again. */
             BlockPos biomeSearchOrigin
-    ) {}
+    ) {
+        /** Whether this marks a place picked on the map rather than a structure or biome. */
+        public boolean isMarker() {
+            return type == null && MARKER_NAME.equals(name);
+        }
+    }
+
+    public static final String MARKER_NAME = "Marker";
 
     private Waypoint activeWaypoint = null;
     private long trackedSeed = 0L;

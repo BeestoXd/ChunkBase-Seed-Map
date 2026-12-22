@@ -101,7 +101,7 @@ final class GoldenAppleLocator {
         // 1. Simple Dungeon chests (100% deterministic from MonsterRoomFeature RNG + carve/density checks)
         if (includeDungeons) {
             List<DungeonLocator.DungeonChest> dungeonChests = DungeonLocator.findDungeonChestsInRegion(
-                    worldSeed, minChunkX, minChunkZ, maxChunkX, maxChunkZ
+                    worldSeed, minChunkX, minChunkZ, maxChunkX, maxChunkZ, cancelled
             );
             for (DungeonLocator.DungeonChest chest : dungeonChests) {
                 if (hasSimpleDungeonEnchantedApple(chest.lootSeed(), enchants)) {
