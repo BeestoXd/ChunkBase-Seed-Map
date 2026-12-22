@@ -8,6 +8,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.EnumSet;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -50,6 +51,44 @@ class StructureLocatorSwitchTest {
         load("{\"enabledFeatures\": [\"biome\", \"village\"], \"mapOptions\": {\"structureLocator\": true, \"minimapStructures\": false}}");
         assertTrue(SeedConfigManager.isStructureLocatorOn());
         assertEquals(Set.of(StructureType.BIOME), SeedConfigManager.getMinimapStructures());
+    }
+
+    @Test
+    void aDimensionWithNothingPickedGetsItsMainStructuresOnce() throws IOException {
+        load("{\"enabledFeatures\": [\"biome\", \"village\"], \"mapOptions\": {\"structureLocator\": true}}");
+        assertTrue(SeedConfigManager.startDimension(StructureType.Dimension.NETHER));
+        assertEquals(Set.of(StructureType.BIOME, StructureType.VILLAGE, StructureType.NETHER_FORTRESS, StructureType.BASTION),
+                SeedConfigManager.getEnabledStructures());
+        assertTrue(SeedConfigManager.startDimension(StructureType.Dimension.END));
+        assertTrue(SeedConfigManager.getEnabledStructures().contains(StructureType.END_CITY));
+
+        // Dropping them again lasts, also after a restart.
+        SeedConfigManager.saveEnabledStructures(EnumSet.of(StructureType.BIOME, StructureType.VILLAGE));
+        assertFalse(SeedConfigManager.startDimension(StructureType.Dimension.NETHER));
+        Path file = dir.resolve("again.json");
+        SeedConfigManager.saveTo(file);
+        SeedConfigManager.loadFrom(file);
+        assertFalse(SeedConfigManager.startDimension(StructureType.Dimension.NETHER));
+        assertEquals(Set.of(StructureType.BIOME, StructureType.VILLAGE), SeedConfigManager.getEnabledStructures());
+    }
+
+    @Test
+    void picksThatWereMadeAreLeftAlone() throws IOException {
+        load("{\"enabledFeatures\": [\"biome\", \"bastion\"], \"mapOptions\": {\"structureLocator\": true}}");
+        assertFalse(SeedConfigManager.startDimension(StructureType.Dimension.NETHER), "a Bastion is picked");
+        assertFalse(SeedConfigManager.startDimension(StructureType.Dimension.OVERWORLD), "the Overworld starts empty");
+        assertEquals(Set.of(StructureType.BIOME, StructureType.BASTION), SeedConfigManager.getEnabledStructures());
+
+        load("{\"enabledFeatures\": [\"biome\", \"village\"]}");
+        assertFalse(SeedConfigManager.startDimension(StructureType.Dimension.NETHER), "picked before there was a switch");
+    }
+
+    @Test
+    void nothingIsPickedWhileTheLocatorIsOff() throws IOException {
+        load("{\"enabledFeatures\": [\"biome\", \"village\"], \"mapOptions\": {\"structureLocator\": false}}");
+        assertFalse(SeedConfigManager.startDimension(StructureType.Dimension.NETHER));
+        SeedConfigManager.mapOptions().structureLocator = true;
+        assertTrue(SeedConfigManager.startDimension(StructureType.Dimension.NETHER), "still open once it is on");
     }
 
     @Test

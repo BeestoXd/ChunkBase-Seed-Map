@@ -276,8 +276,7 @@ public class SeedMapScreen extends Screen {
                 currentDimension = playerDimension(client);
             }
             lookAtY = groundLevel();
-            enabledStructures.clear();
-            enabledStructures.addAll(SeedConfigManager.getEnabledStructures());
+            loadPicks();
             enabledBiomes.clear();
             for (String id : SeedConfigManager.getEnabledBiomes()) {
                 if (BiomeLocator.byId(id).isPresent()) enabledBiomes.add(id);
@@ -602,6 +601,7 @@ public class SeedMapScreen extends Screen {
             if (set < categories.length) {
                 for (StructureType type : StructureType.values()) {
                     if (type.getCategory() != categories[set]) continue;
+                    SeedConfigManager.mapOptions().startedDimensions.add(type.getDimension());
                     if (on) {
                         if (!type.isSlowToFind()) enabledStructures.add(type);
                     } else {
@@ -633,14 +633,20 @@ public class SeedMapScreen extends Screen {
         if (on && !type.isMapLayer()) turnLocatorOn();
     }
 
+    /** Reads the picked structures, after giving the dimension shown its main ones if it was never looked at before. */
+    private void loadPicks() {
+        SeedConfigManager.startDimension(currentDimension);
+        enabledStructures.clear();
+        enabledStructures.addAll(SeedConfigManager.getEnabledStructures());
+    }
+
     private void turnLocatorOn() {
         if (!SeedConfigManager.isStructureLocatorOn()) toggleLocator();
     }
 
     private void toggleLocator() {
         SeedConfigManager.setStructureLocatorOn(!SeedConfigManager.isStructureLocatorOn());
-        enabledStructures.clear();
-        enabledStructures.addAll(SeedConfigManager.getEnabledStructures());
+        loadPicks();
         stopSearch();
         invalidateStructureCache();
     }
@@ -653,6 +659,8 @@ public class SeedMapScreen extends Screen {
 
     private void toggleStructure(StructureType type) {
         if (!enabledStructures.remove(type)) enabledStructures.add(type);
+        // Whoever changes the picks of a dimension has made their choice there.
+        if (!type.isMapLayer()) SeedConfigManager.mapOptions().startedDimensions.add(type.getDimension());
         if (type == StructureType.SLIME_CHUNK) showSlimeChunks = enabledStructures.contains(type);
         invalidateStructureCache();
         saveFeatures();
@@ -706,6 +714,7 @@ public class SeedMapScreen extends Screen {
             centerZ *= 8.0;
         }
         this.currentDimension = targetDimension;
+        loadPicks();
         this.following = false;
         this.flying = false;
         this.lookAtY = groundLevel();
