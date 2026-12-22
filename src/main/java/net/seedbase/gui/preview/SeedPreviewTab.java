@@ -82,6 +82,7 @@ public final class SeedPreviewTab implements Tab {
     }
 
     private void refresh() {
+        SeedConfigManager.startDimension(dimension);
         map.show(seed(), dimension);
         map.setNotice(notice());
         dimensionButton.setMessage(Component.literal(dimension.getDisplayName()));

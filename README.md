@@ -123,6 +123,8 @@ This release targets **Minecraft 26.4.1** running on **Fabric Loader** (`>=0.16.
 ### How do I turn structures on or off?
 Structures are off when you first use the mod. Click the yellow hint on the map, or the lowest button on the right edge, and pick what you want to see from the list. The eye button above it switches everything you picked off and on again, and the gear opens the same switch as `Structure Locator`. `Structures On Minimap` in the settings leaves them on the map only. If you chose features in an older version of the mod, they stay as they were.
 
+The first time you look at the Nether or The End with the locator on, their main structures (Nether Fortress, Bastion Remnant, and End City) are picked for you if you had none there. Turn them off in the list and they stay off. End Cities only generate on the outer islands, about 1,000 blocks from the center, so zoom out to see them.
+
 While the locator is off, nothing is searched in the background. Entries marked `(slow)` in the list (Dungeon and Enchanted Golden Apple) are only found by rebuilding chunks from the seed, which takes far more time and memory than everything else together. The button that shows the whole list leaves them out, so pick them one by one and only while you need them.
 
 ### How do I look at a seed before creating the world?

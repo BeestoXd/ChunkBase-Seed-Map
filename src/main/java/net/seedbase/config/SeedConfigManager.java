@@ -25,6 +25,8 @@ public final class SeedConfigManager {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final Path CONFIG_DIR = resolveConfigDir();
     private static final Path CONFIG_FILE = CONFIG_DIR.resolve("seeds.json");
+    /** The file the settings came from and go back to. */
+    private static Path currentFile = CONFIG_FILE;
 
     /** The structures most players look for. All of them are quick to find. */
     public static final Set<StructureType> MAIN_STRUCTURES = Collections.unmodifiableSet(EnumSet.of(
@@ -56,6 +58,8 @@ public final class SeedConfigManager {
         public boolean realBlocks = true;
         /** Search for structures and show them. Null in configs from before there was a switch. */
         public Boolean structureLocator = null;
+        /** Dimensions whose picks are the player's own by now, so {@link #startDimension} leaves them alone. */
+        public Set<StructureType.Dimension> startedDimensions = EnumSet.noneOf(StructureType.Dimension.class);
         /** Show the structures that were found on the minimap too. */
         public boolean minimapStructures = true;
         /** Show the layer around the player while underground. */
@@ -84,6 +88,29 @@ public final class SeedConfigManager {
         } else {
             save();
         }
+    }
+
+    /**
+     * Picks the main structures of the Nether or The End when the player looks at it for the first time with the locator
+     * on and has nothing picked there. Without this, picking only Overworld structures would leave the other maps empty.
+     * It happens once per dimension, so dropping those picks lasts.
+     *
+     * @return whether the picks changed
+     */
+    public static boolean startDimension(StructureType.Dimension dimension) {
+        if (dimension == StructureType.Dimension.OVERWORLD || !isStructureLocatorOn() || !mapOptions.startedDimensions.add(dimension)) {
+            return false;
+        }
+        Set<StructureType> picked = EnumSet.noneOf(StructureType.class);
+        picked.addAll(getEnabledStructures());
+        boolean empty = picked.stream().noneMatch(type -> type.getDimension() == dimension && !type.isMapLayer());
+        if (empty) {
+            for (StructureType type : MAIN_STRUCTURES) {
+                if (type.getDimension() == dimension) picked.add(type);
+            }
+        }
+        saveEnabledStructures(picked);
+        return empty;
     }
 
     /** What the minimap shows: the picked structures while the locator is on, and always the biome map and slime chunks. */
@@ -120,6 +147,7 @@ public final class SeedConfigManager {
 
     static void loadFrom(Path configFile) {
         loaded = true;
+        currentFile = configFile;
         cachedEnabledSet = null;
         if (!Files.exists(configFile)) {
             return;
@@ -144,6 +172,7 @@ public final class SeedConfigManager {
                 if (mapOptions.structureLocator == null) {
                     // Whoever had picked structures before there was a switch wants to keep seeing them.
                     mapOptions.structureLocator = data.enabledFeatures != null;
+                    if (data.enabledFeatures != null) Collections.addAll(mapOptions.startedDimensions, StructureType.Dimension.values());
                 }
             }
         } catch (Exception e) {
@@ -152,7 +181,7 @@ public final class SeedConfigManager {
     }
 
     public static void save() {
-        saveTo(CONFIG_FILE);
+        saveTo(currentFile);
     }
 
     static void saveTo(Path configFile) {
@@ -311,7 +340,7 @@ public final class SeedConfigManager {
     }
 
     public static void persistMapZoom(double zoom) {
-        persistMapZoomTo(zoom, CONFIG_FILE);
+        persistMapZoomTo(zoom, currentFile);
     }
 
     static void persistMapZoomTo(double zoom, Path configFile) {
