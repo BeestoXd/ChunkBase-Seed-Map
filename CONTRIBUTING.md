@@ -23,7 +23,7 @@ Use the structured forms on the [GitHub Issue Tracker](https://github.com/Beesto
 3. Choose the matching template:
    - [Bug Report](https://github.com/BeestoXd/ChunkBase-Seed-Map/issues/new?template=bug_report.yml) for crashes, broken keybinds, rendering glitches, or config errors. Attach `.minecraft/logs/latest.log` and any crash report from `.minecraft/crash-reports/`.
    - [Structure / Biome Inaccuracy](https://github.com/BeestoXd/ChunkBase-Seed-Map/issues/new?template=structure_inaccuracy.yml) for missing structures, offset coordinates, or wrong spawner/End Ship variants. Always provide the exact 64-bit numeric world seed, dimension (`Overworld`, `Nether`, or `The End`), block coordinates (`X, Y, Z`), and confirmation that the world was generated in vanilla Minecraft without worldgen datapacks.
-   - [Performance / Lag Issue](https://github.com/BeestoXd/ChunkBase-Seed-Map/issues/new?template=performance_issue.yml) for frame drops, slow scanning, or high memory usage. Include your zoom level, active features in the `Features` drawer, allocated JVM RAM, and hardware specs.
+   - [Performance / Lag Issue](https://github.com/BeestoXd/ChunkBase-Seed-Map/issues/new?template=performance_issue.yml) for frame drops, slow scanning, or high memory usage. Include your zoom level, the structures turned on in the structure list, allocated JVM RAM, and hardware specs.
    - [Feature Request](https://github.com/BeestoXd/ChunkBase-Seed-Map/issues/new?template=feature_request.yml) for proposing new map tools, HUD options, or vanilla worldgen features.
 
 ---
@@ -35,7 +35,7 @@ Use the structured forms on the [GitHub Issue Tracker](https://github.com/Beesto
 <!-- contributing-prereqs:start -->
 - **JDK 25** or newer (Eclipse Temurin 25 is used in CI).
 - **Git** for cloning and branching.
-- Target stack configured via Gradle Wrapper: **Minecraft 26.4**, **Fabric Loader** `0.20.1` (minimum `>=0.16.0`), and **Fabric API** `0.169.4+26.4`.
+- Target stack configured via Gradle Wrapper: **Minecraft 26.4.1**, **Fabric Loader** `0.20.1` (minimum `>=0.16.0`), and **Fabric API** `0.170.0+26.4.1`.
 <!-- contributing-prereqs:end -->
 
 ### Clone & Build
@@ -69,7 +69,7 @@ Use the structured forms on the [GitHub Issue Tracker](https://github.com/Beesto
    .\gradlew.bat runClient
    ```
 
-4. For IDE setup (IntelliJ IDEA or VS Code with Java + Gradle extensions), open `build.gradle` as a Gradle project and set the Gradle JVM to **JDK 25**. Run `./gradlew genSources` if you want navigable Minecraft `26.4` sources attached in your IDE.
+4. For IDE setup (IntelliJ IDEA or VS Code with Java + Gradle extensions), open `build.gradle` as a Gradle project and set the Gradle JVM to **JDK 25**. Run `./gradlew genSources` if you want navigable Minecraft `26.4.1` sources attached in your IDE.
 
 ---
 
@@ -80,11 +80,14 @@ All Java sources live under `src/main/java/net/seedbase/`:
 - `net.seedbase` (`SeedBaseMod`) and `net.seedbase.client` (`SeedBaseClient`) register client entrypoints, keybindings (`B` to open the map, `N` to toggle the minimap), HUD layers, and join/disconnect cache lifecycle hooks.
 - `net.seedbase.command` (`SeedBaseCommand`) registers `/seedbase` and `/seedmap` client-side Brigadier commands (`scan`, `seed`, `clear`, `locate`, `minimap`, `waypoint clear` / `wp clear`).
 - `net.seedbase.config` (`SeedConfigManager`, `CompletedManager`) manages atomic JSON persistence under `config/seedbase/seeds.json` and `config/seedbase/completed.json`.
-- `net.seedbase.core` contains seed state (`SeedManager`), biome generation and `/locate biome` pins (`BiomeMapProvider`, `BiomeColorHelper`, `WorldTerrainProvider`, `BiomeLocator`), dispatcher and filtering logic (`StructureType`, `StructureCalculator`), persistent binary sector storage (`StructureDiskCache`), slime chunk math (`SlimeChunkCalculator`), the new-world seed finder (`SeedFinder`), and individual vanilla structure/feature locators (`AncientCityLocator`, `BuriedTreasureLocator`, `CarverLocator`, `DesertTempleLocator`, `DungeonLocator`, `EndCityLocator`, `EndGatewayLocator`, `GoldenAppleLocator`, `IceCaveLocator`, `JigsawStructureLocator`, `JunglePyramidLocator`, `MineshaftLocator`, `NetherStructureLocator`, `OceanMonumentLocator`, `OreVeinLocator`, `PillagerOutpostLocator`, `RuinedPortalLocator`, `StrongholdLocator`, `SurfaceAndOceanLocators`, `VanillaJigsawLocators`, `VillageLocator`, `WitchHutLocator`, `WoodlandMansionLocator`, `WorldFeatureLocator`).
-- `net.seedbase.gui` (`SeedMapScreen`, `ScannedSeedsScreen`, `SeedPreviewTab`, `SeedFinderScreen`, `BiomeTileManager`, `MinimapHudRenderer`, `StructureIconRenderer`, `DirectionPointerRenderer`) implements the interactive map screen (also opened as a preview for a world being created), feature drawer, scanned-seeds browser, Create World Preview tab and seed finder, tile renderer, and corner minimap HUD.
+- `net.seedbase.core` contains seed state (`SeedManager`), biome generation and `/locate biome` pins (`BiomeMapProvider`, `BiomeColorHelper`, `WorldTerrainProvider`, `BiomeLocator`), dispatcher and filtering logic (`StructureType`, `StructureCalculator`), the threads every search runs on (`SearchPool`), persistent binary sector storage (`StructureDiskCache`), slime chunk math (`SlimeChunkCalculator`), the new-world seed finder (`SeedFinder`), and individual vanilla structure/feature locators (`AncientCityLocator`, `BuriedTreasureLocator`, `CarverLocator`, `DesertTempleLocator`, `DungeonLocator`, `EndCityLocator`, `EndGatewayLocator`, `GoldenAppleLocator`, `IceCaveLocator`, `JigsawStructureLocator`, `JunglePyramidLocator`, `MineshaftLocator`, `NetherStructureLocator`, `OceanMonumentLocator`, `OreVeinLocator`, `PillagerOutpostLocator`, `RuinedPortalLocator`, `StrongholdLocator`, `SurfaceAndOceanLocators`, `VanillaJigsawLocators`, `VillageLocator`, `WitchHutLocator`, `WoodlandMansionLocator`, `WorldFeatureLocator`).
+- `net.seedbase.gui` (`SeedMapScreen`, `ScannedSeedsScreen`, `SeedFinderScreen`, `SeedFinderPickScreen`, `BiomeTileManager`, `MinimapHudRenderer`, `MinimapLayout`, `SurfaceMapManager`, `SurfaceShading`, `BlockColorTable`, `EntityRadar`, `PlayerArrow`, `StructureIconRenderer`, `DirectionPointerRenderer`) implements the interactive map screen, scanned-seeds browser, seed finder, tile renderer, and corner minimap HUD. `SurfaceMapManager` reads loaded chunks into the block map that the minimap and the world map share, with colors from `BlockColorTable` and light from `SurfaceShading`.
+- `net.seedbase.gui.map` (`MapIcon`, `MapButton`, `MapMenu`, `MapStyle`, `FeatureSidebar`, `MapSettingsScreen`) holds the controls of the world map. Its icons are drawn in code, pixel by pixel.
+- `net.seedbase.gui.preview` (`SeedPreviewTab`, `PreviewMap`) is the Preview tab of the Create New World screen. It works without a world, so nothing in it may use the player or the level.
+- `net.seedbase.gui.scene` (`MapScene`, `MapCamera`, `SceneBlocks`, `SceneMesher`, `GroundTiles`) draws the 3D view. Worker threads turn chunks into meshes with Minecraft's block and fluid renderers; chunks that are not loaded come from `SeedWorldBuilder` in `net.seedbase.core`, which runs the vanilla generation passes on the seed.
 - `net.seedbase.waypoint` (`WaypointManager`, `WaypointHudRenderer`) handles 3D in-world tracking markers, distance calculation, and live entity snapping (such as End Ship Elytra item frames).
-- `net.seedbase.mixin` (`ClientPacketListenerMixin`, `CreateWorldScreenMixin`, `ScreenInvoker`) handles client-side network listener hooks and adds the Preview tab to the Create New World screen.
-- `src/main/resources/assets/seedbase/textures/icons/` holds all PNG icons rendered on the map, drawer, minimap, and 3D waypoints.
+- `net.seedbase.mixin` holds the client-side network listener hooks (`ClientPacketListenerMixin`) and adds the Preview tab (`CreateWorldScreenMixin`, `CreateWorldSeedFieldMixin`). The last two are optional (`require = 0`), so the game still starts if another mod changes that screen.
+- `src/main/resources/assets/seedbase/textures/icons/` holds all PNG icons rendered on the map, structure list, minimap, and 3D waypoints.
 
 ---
 
@@ -101,6 +104,8 @@ ChunkBase Seed Map declares `"environment": "client"` in `fabric.mod.json` so pl
 Structure scanning (`SeedBase-StructureWorker` and `SeedBase-WideStructureWorker`) and biome tile generation run on background worker threads:
 - Locators in `net.seedbase.core` must not touch `Minecraft.getInstance().level` or non-thread-safe client rendering classes.
 - Avoid shared mutable static state across threads; allocate RNG and piece-layout state per call or per thread.
+- Run every search through `SearchPool`, never on the common pool. It has at most four low-priority threads, so a long search takes longer instead of taking the CPU away from the game. Parallel streams started inside a search stay on those threads.
+- Mark a type whose search has to rebuild chunks in `StructureType.isSlowToFind()`. Slow types are searched after all others, carry `(slow)` in the list, and are left out by the button that shows the whole list and by the Preview tab.
 - Check `BooleanSupplier cancelled` inside long loops so panning, zooming, or switching dimensions cancels stale scans promptly.
 
 ### 3. Bump `StructureDiskCache.getLocatorVersion` When Locator Output Changes
@@ -117,12 +122,13 @@ When introducing a new toggleable feature:
 2. Place a crisp PNG icon under `src/main/resources/assets/seedbase/textures/icons/`.
 3. Implement the locator in `net.seedbase.core` and wire it into `StructureCalculator` (both viewport batch calculation and `findNearest` for `/seedbase locate`).
 4. Set an appropriate zoom chunk-area cap in `SeedMapScreen.maxAllowedChunks(StructureType)` (`MICRO_FEATURE_MAX_CHUNKS`, `DENSE_FEATURE_MAX_CHUNKS`, `REGIONAL_FEATURE_MAX_CHUNKS`, `WIDE_FEATURE_MAX_CHUNKS`, or `Long.MAX_VALUE` for rare landmarks) so wide zoom levels stay smooth. Grid structures that cost well under a second per million chunks belong in the wide tier; measure a cold `StructureCalculator.findStructuresInRegion` run before picking one.
-5. Add the feature button to the appropriate drawer group in `SeedMapScreen` and verify disk caching in `StructureDiskCache`.
+5. Check that the feature shows up in the structure list, which follows its category in `StructureType`, and verify disk caching in `StructureDiskCache`.
 
 ### 5. UI, HUD, and Accessibility
 
 - Keep text contrast at or above WCAG AA (`4.5:1` for normal text, `3:1` for large labels) against dark map panels and HUD backdrops.
-- Ensure screens, drawers, and popups work cleanly with keyboard controls (`Escape` closes active popups/drawers before closing the screen) and across different Minecraft GUI scale settings.
+- Ensure screens, lists, and menus work cleanly with keyboard controls (`Escape` closes an open menu, panel, or list before closing the screen) and across different Minecraft GUI scale settings.
+- Draw entities at `getPosition(partialTick)`. `getX(double)`, `getY(double)`, and `getZ(double)` add a share of the entity's size instead and make markers shake; `SmoothPositionTest` rejects them.
 - Use atomic temporary-file writes (`Files.move` with `REPLACE_EXISTING` and `ATOMIC_MOVE` fallback) whenever persisting files under `config/seedbase/`.
 
 ### 6. Automated Version Synchronization
@@ -165,7 +171,7 @@ Version numbers in `README.md` (`<!-- requirements:start -->`, `<!-- faq-version
 1. Create a descriptive branch from `26.4` (for example `fix/ruined-portal-nether-y` or `feat/igloo-basement-variant`).
 2. Verify your changes before opening the PR:
    - Run `./gradlew clean test --no-daemon` and `./gradlew build --no-daemon` on JDK 25 with zero errors.
-   - For locator changes, verify coordinates across multiple seeds and negative/positive quadrants in a fresh vanilla Minecraft `26.4` world (using `/locate` or visiting the coordinates in-game).
+   - For locator changes, verify coordinates across multiple seeds and negative/positive quadrants in a fresh vanilla Minecraft `26.4.1` world (using `/locate` or visiting the coordinates in-game).
    - For GUI or HUD changes, test both Singleplayer and Multiplayer states and attach screenshots.
 3. Open a Pull Request targeting `26.4` and complete all sections of [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md).
 4. Ensure all four automated jobs in **Pull Request Verification** (`pr-checks.yml`) pass:
