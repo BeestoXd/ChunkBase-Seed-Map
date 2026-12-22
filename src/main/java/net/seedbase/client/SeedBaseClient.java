@@ -15,6 +15,7 @@ import net.seedbase.config.SeedConfigManager;
 import net.seedbase.core.BiomeMapProvider;
 import net.seedbase.core.SearchPool;
 import net.seedbase.core.SeedManager;
+import net.seedbase.core.ServerRules;
 import net.seedbase.core.StructureDiskCache;
 import net.seedbase.gui.BiomeTileManager;
 import net.seedbase.gui.MinimapHudRenderer;
@@ -56,6 +57,12 @@ public class SeedBaseClient implements ClientModInitializer {
             }
 
             while (toggleMinimapKey.consumeClick()) {
+                if (!ServerRules.allows(ServerRules.Feature.MINIMAP)) {
+                    if (client.player != null) {
+                        client.player.sendOverlayMessage(Component.literal("§6[SeedBase] §fThis server has turned off the minimap"));
+                    }
+                    continue;
+                }
                 boolean enabled = SeedConfigManager.toggleMinimap();
                 if (client.player != null) {
                     client.player.sendOverlayMessage(
@@ -65,7 +72,10 @@ public class SeedBaseClient implements ClientModInitializer {
             }
         });
 
+        ServerRulesListener.register();
+
         ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> {
+            ServerRules.reset();
             // A world that was previewed just before has to be searched again, this time for keeps.
             StructureDiskCache.keepOffDisk(0L);
             StructureDiskCache.getInstance().clearHotMemoryCache();
@@ -74,6 +84,7 @@ public class SeedBaseClient implements ClientModInitializer {
         });
 
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+            ServerRules.reset();
             SeedManager.getInstance().onDisconnect();
             SeedMapScreen.clearSessionCache();
             BiomeMapProvider.getInstance().invalidate();

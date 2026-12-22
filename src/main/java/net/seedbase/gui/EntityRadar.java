@@ -13,6 +13,7 @@ import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
+import net.seedbase.core.ServerRules;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -49,6 +50,7 @@ public final class EntityRadar {
     /** Everything the radar shows right now. */
     public static List<Dot> scan(ClientLevel level, LocalPlayer player, float partialTick) {
         List<Dot> dots = new ArrayList<>();
+        if (!ServerRules.allows(ServerRules.Feature.RADAR)) return dots;
         double playerY = player.getPosition(partialTick).y;
         for (Entity entity : level.entitiesForRendering()) {
             if (entity == player || entity.isInvisibleTo(player)) continue;

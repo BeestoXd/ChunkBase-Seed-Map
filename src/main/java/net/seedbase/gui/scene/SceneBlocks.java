@@ -11,6 +11,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.lighting.LevelLightEngine;
 import net.minecraft.world.level.material.FluidState;
 import net.seedbase.core.SeedWorldBuilder.Column;
+import net.seedbase.core.StructureType;
 
 import java.util.Arrays;
 import java.util.IdentityHashMap;
@@ -32,6 +33,7 @@ final class SceneBlocks implements BlockAndTintGetter {
     private static final BlockState AIR = Blocks.AIR.defaultBlockState();
 
     private final Column[] columns;
+    private final StructureType.Dimension coverWith;
     private final int originX;
     private final int originZ;
     private final int minY;
@@ -45,12 +47,19 @@ final class SceneBlocks implements BlockAndTintGetter {
     private int queued;
     private final Map<ColorResolver, int[]> tints = new IdentityHashMap<>();
 
-    /**
-     * @param columns the 3x3 chunks, row by row from the north-west
-     * @param cutOffY blocks above this height are left out
-     */
     SceneBlocks(Column[] columns, int cutOffY) {
+        this(columns, cutOffY, null);
+    }
+
+    /**
+     * @param columns   the 3x3 chunks, row by row from the north-west
+     * @param cutOffY   blocks above this height are left out
+     * @param coverWith dimension whose plain rock stands in for solid blocks that only the cut-off lays open, or null to
+     *                  show them as they are
+     */
+    SceneBlocks(Column[] columns, int cutOffY, StructureType.Dimension coverWith) {
         this.columns = columns;
+        this.coverWith = coverWith;
         Column center = columns[4];
         this.originX = center.chunkX() << 4;
         this.originZ = center.chunkZ() << 4;
@@ -85,7 +94,19 @@ final class SceneBlocks implements BlockAndTintGetter {
     BlockState block(int x, int y, int z) {
         if (y < minY || y > maxY) return AIR;
         Column column = columns[((z >> 4) + 1) * 3 + (x >> 4) + 1];
-        return y > column.maxY() ? AIR : column.block(x & 15, y, z & 15);
+        if (y > column.maxY()) return AIR;
+        BlockState state = column.block(x & 15, y, z & 15);
+        boolean buried = coverWith != null && y == maxY && y < column.maxY() && state.isSolidRender()
+                && !column.block(x & 15, y + 1, z & 15).isAir();
+        return buried ? plainRock(y) : state;
+    }
+
+    private BlockState plainRock(int y) {
+        return switch (coverWith) {
+            case NETHER -> Blocks.NETHERRACK.defaultBlockState();
+            case END -> Blocks.END_STONE.defaultBlockState();
+            case OVERWORLD -> (y < 0 ? Blocks.DEEPSLATE : Blocks.STONE).defaultBlockState();
+        };
     }
 
     int light(int x, int y, int z) {

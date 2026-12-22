@@ -26,6 +26,7 @@ import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.material.FluidState;
+import net.seedbase.core.ServerRules;
 import net.seedbase.gui.scene.GroundTiles;
 
 import java.util.ArrayList;
@@ -194,6 +195,7 @@ public final class SurfaceMapManager {
     }
 
     private boolean isUnderground(LocalPlayer player) {
+        if (!ServerRules.allowsCaves(level.dimensionType().hasCeiling())) return false;
         if (level.dimensionType().hasCeiling()) return true;
         if (ambience != SurfaceShading.Ambience.OVERWORLD) return false;
         BlockPos eye = BlockPos.containing(player.getEyePosition());
@@ -204,6 +206,8 @@ public final class SurfaceMapManager {
 
     /** Reads new chunks around the player, or refreshes one that was read before. */
     public void scan(int centerX, int centerZ, int radiusBlocks) {
+        // Without its caves, all there is to see of the Nether is the bedrock above it.
+        if (level.dimensionType().hasCeiling() && !shownCave) return;
         int centerChunkX = centerX >> 4;
         int centerChunkZ = centerZ >> 4;
         prepareOffsets((radiusBlocks >> 4) + 1);
