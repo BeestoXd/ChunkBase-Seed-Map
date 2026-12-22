@@ -794,9 +794,20 @@ public class SeedMapScreen extends Screen {
 
     private int cutOffHeight(boolean cave) {
         SeedConfigManager.MapOptions options = SeedConfigManager.mapOptions();
-        if (options.caveMode && options.caveTopY != null) return options.caveTopY;
+        Integer fixedTop = fixedCaveTop(currentDimension);
+        if (fixedTop != null) return fixedTop;
         if (cave && options.caveMode) return minecraft.player.getBlockY() + SurfaceMapManager.CAVE_ABOVE;
         return currentDimension == StructureType.Dimension.NETHER ? 90 : MapScene.NO_CUT_OFF;
+    }
+
+    /**
+     * The cave height the player fixed, or null while there is none. One that lies below a dimension does not count
+     * there: a height for Overworld caves such as -16 would hide all of the Nether and The End, which start at 0.
+     */
+    static Integer fixedCaveTop(StructureType.Dimension dimension) {
+        SeedConfigManager.MapOptions options = SeedConfigManager.mapOptions();
+        int bottom = dimension == StructureType.Dimension.OVERWORLD ? -64 : 0;
+        return options.caveMode && options.caveTopY != null && options.caveTopY > bottom ? options.caveTopY : null;
     }
 
     /** Moves the view by the time since the last frame: zoom easing, held keys, following and the 3D camera. */
@@ -1047,8 +1058,9 @@ public class SeedMapScreen extends Screen {
         boolean cave = inCave(level);
         SurfaceMapManager blocks = SurfaceMapManager.getInstance();
         if (level != null && options.realBlocks) {
-            boolean showCave = options.caveMode && (cave || options.caveTopY != null) || level.dimensionType().hasCeiling();
-            blocks.showCaves(showCave, options.caveTopY);
+            Integer fixedTop = fixedCaveTop(currentDimension);
+            boolean showCave = options.caveMode && cave || fixedTop != null || level.dimensionType().hasCeiling();
+            blocks.showCaves(showCave, fixedTop);
             int reach = minecraft.options.getEffectiveRenderDistance() * 16 + 16;
             blocks.scan(minecraft.player.getBlockX(), minecraft.player.getBlockZ(), reach);
         }

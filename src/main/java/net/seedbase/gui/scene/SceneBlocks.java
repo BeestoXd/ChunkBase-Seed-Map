@@ -55,7 +55,8 @@ final class SceneBlocks implements BlockAndTintGetter {
         this.originX = center.chunkX() << 4;
         this.originZ = center.chunkZ() << 4;
         this.minY = center.minY();
-        this.maxY = Math.min(center.maxY(), cutOffY);
+        // A cut-off below the world leaves its lowest layer.
+        this.maxY = Math.max(minY, Math.min(center.maxY(), cutOffY));
         this.light = new byte[SPAN * SPAN * (maxY - minY + 1)];
         spreadLight();
     }

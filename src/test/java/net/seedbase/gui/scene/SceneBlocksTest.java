@@ -49,6 +49,13 @@ class SceneBlocksTest {
     }
 
     @Test
+    void aCutOffBelowTheWorldIsNoError() {
+        SceneBlocks blocks = new SceneBlocks(PLAINS, -200);
+        assertEquals(blocks.getMinY(), blocks.highestVisible());
+        assertTrue(blocks.block(8, blocks.getMinY() + 1, 8).isAir());
+    }
+
+    @Test
     void cuttingOffTheTopOpensTheLayerBelow() {
         SceneBlocks blocks = new SceneBlocks(PLAINS, 10);
         assertEquals(10, blocks.highestVisible());
