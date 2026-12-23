@@ -2,6 +2,7 @@ package net.seedbase.gui.scene;
 
 import net.minecraft.SharedConstants;
 import net.minecraft.server.Bootstrap;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.seedbase.core.SeedWorldBuilder;
 import net.seedbase.core.SeedWorldBuilder.Column;
@@ -46,6 +47,26 @@ class SceneBlocksTest {
         }
         assertTrue(hidden > 200, "most of the rock is hidden: " + hidden);
         assertTrue(blocks.lowestVisible() > blocks.getMinY() || blocks.highestVisible() >= blocks.lowestVisible());
+    }
+
+    @Test
+    void onAServerTheCutShowsPlainRockInsteadOfOres() {
+        int ores = 0;
+        for (int cut : new int[]{-40, -20, 5, 20, 35}) {
+            SceneBlocks open = new SceneBlocks(PLAINS, cut);
+            SceneBlocks covered = new SceneBlocks(PLAINS, cut, StructureType.Dimension.OVERWORLD);
+            BlockState rock = (cut < 0 ? Blocks.DEEPSLATE : Blocks.STONE).defaultBlockState();
+            for (int z = 0; z < 16; z++) {
+                for (int x = 0; x < 16; x++) {
+                    BlockState shown = covered.block(x, cut, z);
+                    boolean buried = !PLAINS[4].block(x, cut + 1, z).isAir() && open.block(x, cut, z).isSolidRender();
+                    assertEquals(buried ? rock : open.block(x, cut, z), shown);
+                    assertEquals(open.block(x, cut - 1, z), covered.block(x, cut - 1, z), "only the cut itself is covered");
+                    if (buried && open.block(x, cut, z) != rock) ores++;
+                }
+            }
+        }
+        assertTrue(ores > 0, "there was something to hide");
     }
 
     @Test

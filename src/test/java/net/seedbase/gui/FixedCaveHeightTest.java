@@ -1,6 +1,7 @@
 package net.seedbase.gui;
 
 import net.seedbase.config.SeedConfigManager;
+import net.seedbase.core.ServerRules;
 import net.seedbase.core.StructureType.Dimension;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -25,6 +26,17 @@ class FixedCaveHeightTest {
 
         SeedConfigManager.mapOptions().caveTopY = 40;
         for (Dimension dimension : Dimension.values()) assertEquals(40, SeedMapScreen.fixedCaveTop(dimension));
+    }
+
+    @Test
+    void aServerCanTurnItOff() {
+        SeedConfigManager.mapOptions().caveTopY = 40;
+        ServerRules.read("§f§a§i§r§x§a§e§r§o");
+        try {
+            for (Dimension dimension : Dimension.values()) assertNull(SeedMapScreen.fixedCaveTop(dimension));
+        } finally {
+            ServerRules.reset();
+        }
     }
 
     @Test

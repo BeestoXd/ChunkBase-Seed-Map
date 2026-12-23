@@ -61,12 +61,13 @@ public final class SeedManager {
         }
     }
 
+    /** The seed to work with, or 0 while there is none or the server has turned the seed map off. */
     public long getActiveSeed() {
-        return activeSeed;
+        return ServerRules.allows(ServerRules.Feature.SEED_MAP) ? activeSeed : 0L;
     }
 
     public boolean hasActiveSeed() {
-        return hasSeed;
+        return hasSeed && ServerRules.allows(ServerRules.Feature.SEED_MAP);
     }
 
     public boolean isSingleplayer() {

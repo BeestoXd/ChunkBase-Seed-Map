@@ -10,6 +10,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.MutableComponent;
 import net.seedbase.core.SeedManager;
+import net.seedbase.core.ServerRules;
 import net.seedbase.core.StructureCalculator;
 import net.seedbase.core.StructureCalculator.StructureLocation;
 import net.seedbase.core.StructureType;
@@ -28,6 +29,12 @@ public final class SeedBaseCommand {
     private static final AtomicBoolean LOCATE_RUNNING = new AtomicBoolean(false);
 
     private SeedBaseCommand() {}
+
+    private static boolean seedMapTurnedOff(FabricClientCommandSource source) {
+        if (ServerRules.allows(ServerRules.Feature.SEED_MAP)) return false;
+        source.sendError(Component.literal("§c[SeedBase] This server has turned off the seed map."));
+        return true;
+    }
 
     /** Runs on the client thread once a background {@code /seedbase locate} search is done. */
     private static void reportLocate(Minecraft client, FabricClientCommandSource source, long seed, StructureType type,
@@ -152,6 +159,7 @@ public final class SeedBaseCommand {
                     )
                     .then(ClientCommands.literal("seed")
                         .executes(ctx -> {
+                            if (seedMapTurnedOff(ctx.getSource())) return 0;
                             long seed = SeedManager.getInstance().getActiveSeed();
                             if (seed == 0L) {
                                 ctx.getSource().sendFeedback(Component.literal("§c[SeedBase] Seed is not set. Use §e/seedbase seed <value>§c or click 'Set Seed' in the Map."));
@@ -169,6 +177,7 @@ public final class SeedBaseCommand {
                         )
                         .then(ClientCommands.argument("value", StringArgumentType.string())
                             .executes(ctx -> {
+                                if (seedMapTurnedOff(ctx.getSource())) return 0;
                                 String value = StringArgumentType.getString(ctx, "value").trim();
                                 long seed;
                                 try {
@@ -216,6 +225,7 @@ public final class SeedBaseCommand {
                                     return 0;
                                 }
 
+                                if (seedMapTurnedOff(ctx.getSource())) return 0;
                                 long seed = SeedManager.getInstance().getActiveSeed();
                                 if (seed == 0L) {
                                     ctx.getSource().sendError(Component.literal("§c[SeedBase] Please set the world seed first via /seedbase seed <value>."));

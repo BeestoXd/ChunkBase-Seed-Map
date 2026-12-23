@@ -11,6 +11,7 @@ import net.seedbase.config.CompletedManager;
 import net.seedbase.config.SeedConfigManager;
 import net.seedbase.core.BiomeMapProvider;
 import net.seedbase.core.SeedManager;
+import net.seedbase.core.ServerRules;
 import net.seedbase.core.SlimeChunkCalculator;
 import net.seedbase.core.StructureCalculator;
 import net.seedbase.core.StructureType;
@@ -72,7 +73,7 @@ public class MinimapHudRenderer implements HudElement {
         Minecraft client = Minecraft.getInstance();
         if (client.player == null || client.level == null) return;
         if (client.gui != null && client.gui.hud != null && client.gui.hud.isHidden()) return;
-        if (!SeedConfigManager.isMinimapEnabled()) return;
+        if (!SeedConfigManager.isMinimapEnabled() || !ServerRules.allows(ServerRules.Feature.MINIMAP)) return;
         if (client.gui.screen() != null && !(client.gui.screen() instanceof net.minecraft.client.gui.screens.ChatScreen)) return;
         if (client.getDebugOverlay().showDebugScreen()) return;
 

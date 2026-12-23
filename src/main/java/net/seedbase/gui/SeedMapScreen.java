@@ -29,6 +29,7 @@ import net.seedbase.core.BiomeLocator;
 import net.seedbase.core.BiomeMapProvider;
 import net.seedbase.core.SeedFinder;
 import net.seedbase.core.SeedManager;
+import net.seedbase.core.ServerRules;
 import net.seedbase.core.SlimeChunkCalculator;
 import net.seedbase.core.StructureCalculator;
 import net.seedbase.core.StructureCalculator.StructureLocation;
@@ -308,6 +309,18 @@ public class SeedMapScreen extends Screen {
         }
     }
 
+    private static Component named(String name, ServerRules.Feature feature) {
+        return Component.literal(ServerRules.allows(feature) ? name : name + " (turned off by this server)");
+    }
+
+    private void unlessTurnedOff(ServerRules.Feature feature, Runnable action) {
+        if (ServerRules.allows(feature)) {
+            action.run();
+        } else {
+            showNotification("This server has turned off the " + feature.label());
+        }
+    }
+
     private int sidebarButtonX(int index) {
         return width - 174 + index * MapButton.SIZE;
     }
@@ -331,8 +344,10 @@ public class SeedMapScreen extends Screen {
             }
         });
         left(3, MapIcon.DIMENSION, () -> true, () -> Component.literal("Toggle dimension (hold Shift to reverse)"), this::cycleDimension);
-        left(2, MapIcon.CAVE, () -> options.caveMode, () -> Component.literal("Cave Mode"), r -> togglePanel(Panel.CAVE));
-        if (!isPreview()) left(1, MapIcon.SEED, () -> true, () -> Component.literal("Seed Options"), r -> togglePanel(Panel.SEED));
+        left(2, MapIcon.CAVE, () -> options.caveMode && ServerRules.allows(ServerRules.Feature.CAVES), () -> named("Cave Mode", ServerRules.Feature.CAVES),
+                r -> unlessTurnedOff(ServerRules.Feature.CAVES, () -> togglePanel(Panel.CAVE)));
+        if (!isPreview()) left(1, MapIcon.SEED, () -> ServerRules.allows(ServerRules.Feature.SEED_MAP), () -> named("Seed Options", ServerRules.Feature.SEED_MAP),
+                r -> unlessTurnedOff(ServerRules.Feature.SEED_MAP, () -> togglePanel(Panel.SEED)));
 
         right(9, MapIcon.ZOOM_IN, () -> true, () -> Component.literal("Zoom in (or mouse wheel)"), r -> zoomBy(ZOOM_STEP * ZOOM_STEP));
         right(8, MapIcon.ZOOM_OUT, () -> true, () -> Component.literal("Zoom out (or mouse wheel)"), r -> zoomBy(1.0 / (ZOOM_STEP * ZOOM_STEP)));
@@ -340,10 +355,12 @@ public class SeedMapScreen extends Screen {
         });
         right(6, MapIcon.EXPORT, () -> true, () -> Component.literal("Export the map as a PNG file"), r -> startExport());
         right(5, MapIcon.SLIME, () -> showSlimeChunks, () -> state("Slime chunks", showSlimeChunks), r -> toggleStructure(StructureType.SLIME_CHUNK));
-        if (!isPreview()) right(4, MapIcon.RADAR, () -> options.entityRadar, () -> state("Entity radar", options.entityRadar), r -> {
-            options.entityRadar = !options.entityRadar;
-            SeedConfigManager.save();
-        });
+        if (!isPreview()) right(4, MapIcon.RADAR, () -> options.entityRadar && ServerRules.allows(ServerRules.Feature.RADAR),
+                () -> ServerRules.allows(ServerRules.Feature.RADAR) ? state("Entity radar", options.entityRadar) : named("Entity radar", ServerRules.Feature.RADAR),
+                r -> unlessTurnedOff(ServerRules.Feature.RADAR, () -> {
+                    options.entityRadar = !options.entityRadar;
+                    SeedConfigManager.save();
+                }));
         if (!isPreview()) right(3, MapIcon.COMPLETED, () -> CompletedManager.getInstance().isShowCompleted(),
                 () -> state("Completed structures", CompletedManager.getInstance().isShowCompleted()),
                 r -> CompletedManager.getInstance().toggleShowCompleted());
@@ -793,6 +810,7 @@ public class SeedMapScreen extends Screen {
     }
 
     private boolean canShow3d() {
+        if (!ServerRules.allowsCaves(true) && currentDimension == StructureType.Dimension.NETHER) return false;
         return !MapScene.getInstance().isBroken() && (SeedManager.getInstance().getActiveSeed() != 0L || shownLevel() != null);
     }
 
@@ -816,7 +834,8 @@ public class SeedMapScreen extends Screen {
     static Integer fixedCaveTop(StructureType.Dimension dimension) {
         SeedConfigManager.MapOptions options = SeedConfigManager.mapOptions();
         int bottom = dimension == StructureType.Dimension.OVERWORLD ? -64 : 0;
-        return options.caveMode && options.caveTopY != null && options.caveTopY > bottom ? options.caveTopY : null;
+        boolean allowed = ServerRules.allowsCaves(dimension == StructureType.Dimension.NETHER);
+        return allowed && options.caveMode && options.caveTopY != null && options.caveTopY > bottom ? options.caveTopY : null;
     }
 
     /** Moves the view by the time since the last frame: zoom easing, held keys, following and the 3D camera. */
@@ -1068,7 +1087,8 @@ public class SeedMapScreen extends Screen {
         SurfaceMapManager blocks = SurfaceMapManager.getInstance();
         if (level != null && options.realBlocks) {
             Integer fixedTop = fixedCaveTop(currentDimension);
-            boolean showCave = options.caveMode && cave || fixedTop != null || level.dimensionType().hasCeiling();
+            boolean ceiling = level.dimensionType().hasCeiling();
+            boolean showCave = ServerRules.allowsCaves(ceiling) && (options.caveMode && cave || fixedTop != null || ceiling);
             blocks.showCaves(showCave, fixedTop);
             int reach = minecraft.options.getEffectiveRenderDistance() * 16 + 16;
             blocks.scan(minecraft.player.getBlockX(), minecraft.player.getBlockZ(), reach);
@@ -1290,6 +1310,10 @@ public class SeedMapScreen extends Screen {
         int building = camera == null ? 0 : MapScene.getInstance().waiting();
         if (building > 0) {
             MapStyle.centeredLine(context, font, "Building 3D view: " + building + " chunks left", width / 2, y, 0xFFFFD37A);
+            return;
+        }
+        if (!ServerRules.allows(ServerRules.Feature.SEED_MAP)) {
+            MapStyle.centeredLine(context, font, "This server has turned off the seed map", width / 2, y, 0xFFFFD37A);
             return;
         }
         if (seed == 0L) {

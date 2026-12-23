@@ -110,7 +110,8 @@ public final class MapScene {
                 .build();
     }
 
-    private record World(long seed, StructureType.Dimension dimension, int cutOffY, BlockStateModelSet models) {}
+    /** @param coverCut whether solid blocks that only the cut-off lays open are drawn as plain rock */
+    private record World(long seed, StructureType.Dimension dimension, int cutOffY, boolean coverCut, BlockStateModelSet models) {}
 
     /** @param mesh null when the chunk could not be built */
     private record Built(World world, long chunk, boolean real, SceneMesher.Mesh mesh, short[] surface) {
@@ -202,7 +203,9 @@ public final class MapScene {
         Minecraft client = Minecraft.getInstance();
         lastUsed = System.currentTimeMillis();
         BlockStateModelSet models = client.getModelManager().getBlockStateModelSet();
-        World wanted = new World(seed, dimension, cutOffY, models);
+        // In someone else's world, cutting the ground open must not lay bare the ores in it.
+        boolean coverCut = client.level != null && client.getSingleplayerServer() == null;
+        World wanted = new World(seed, dimension, cutOffY, coverCut, models);
         if (!wanted.equals(world)) {
             boolean sameChunks = world != null && world.seed == seed && world.dimension == dimension;
             clearMeshes();
@@ -410,7 +413,7 @@ public final class MapScene {
                 if (around[i] == null) around[i] = fromSeed(target, cx + i % 3 - 1, cz + i / 3 - 1, around[4]);
             }
             if (!target.equals(world)) return;
-            SceneBlocks blocks = new SceneBlocks(around, target.cutOffY);
+            SceneBlocks blocks = new SceneBlocks(around, target.cutOffY, target.coverCut ? target.dimension : null);
             Minecraft client = Minecraft.getInstance();
             try (SceneMesher mesher = new SceneMesher(
                     blocks, target.models, client.getModelManager().getFluidStateModelSet(), client.getBlockColors()
